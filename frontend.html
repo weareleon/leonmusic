@@ -1,4 +1,14 @@
 <!doctype html>
+<!--
+  Hey. HEY. Get out of our code.
+
+  Yes, you, with the Elements tab open. Snooping around someone's HTML at this hour?
+  There's nothing in here but divs, a frankly irresponsible amount of CSS and one music player
+  held together by hope.
+
+  ...fine. It's open source anyway: https://github.com/weareleon/leonmusic
+  Go read it properly over there. And close this tab, it's embarrassing for both of us.
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -467,6 +477,35 @@ button.ap-h{cursor:pointer}button.ap-h:hover{color:var(--accent)}.ap-h .chev{fon
 .tvw-relay small{display:block;color:var(--fg2);font-size:11.5px;overflow-wrap:anywhere}
 @media(max-width:680px){.tv-live{border-radius:0;margin:0 -16px 12px;width:calc(100% + 32px);max-height:none}.tv-promo{padding:24px 20px}.tv-promo b{font-size:24px}
   .tv-promo .tvmock{display:none}.tvw-grid{grid-template-columns:1fr}.tvw-hd,.tvw-body,.tvw-ft{padding-left:18px;padding-right:18px}.tv-ctl .tv-btn span{display:none}}
+/* Music TV row + live player */
+.nw-row.tv-row{grid-auto-columns:calc((100% - 60px)/4)}
+.tvr-card{cursor:pointer;min-width:0}
+.tvr-th{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000;margin-bottom:9px;transition:transform .15s}
+.tvr-card:hover .tvr-th{transform:translateY(-3px)}
+.tvr-th img{width:100%;height:100%;object-fit:cover;display:block;filter:grayscale(1) contrast(1.15) brightness(.9)}
+.tvr-th::after{content:'';position:absolute;inset:0;background:var(--accent);mix-blend-mode:color;opacity:.9}
+.tvr-th.ph{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 35%,#000))}
+.tvr-logo{aspect-ratio:16/9;border-radius:12px;margin-bottom:9px;display:flex;align-items:center;justify-content:center;gap:.28em;padding:0 8%;
+  background:radial-gradient(120% 140% at 0% 0%,color-mix(in srgb,var(--accent) 100%,#fff 12%),var(--accent) 45%,color-mix(in srgb,var(--accent) 55%,#000));
+  color:#fff;font-weight:900;letter-spacing:-.05em;font-size:clamp(16px,2.2vw,30px);text-align:center;line-height:1.05;transition:transform .15s;box-shadow:0 14px 34px color-mix(in srgb,var(--accent) 35%,transparent)}
+.tvr-card:hover .tvr-logo{transform:translateY(-3px)}
+.tvr-logo .dot{flex:none;width:.32em;height:.32em;border-radius:50%;background:#fff;box-shadow:0 0 .4em rgba(255,255,255,.8)}
+.tvr-badge{position:absolute;left:8px;top:8px;z-index:1;background:#e5282a;color:#fff;font-size:10px;font-weight:800;letter-spacing:.6px;padding:3px 8px;border-radius:99px;text-transform:uppercase}
+.tvr-badge.next{background:rgba(0,0,0,.6)}
+.tvr-play{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s;color:#fff;font-size:28px}
+.tvr-card:hover .tvr-play{opacity:1}
+.tvx{position:fixed;inset:0;z-index:900;background:#000;color:#fff;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s,visibility 0s .25s}
+.tvx.on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .25s}
+.tvx video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.tvx-top,.tvx-bot{position:absolute;left:0;right:0;display:flex;align-items:center;gap:12px;padding:20px 26px;transition:opacity .35s;z-index:2}
+.tvx-top{top:0;background:linear-gradient(rgba(0,0,0,.7),transparent)}.tvx-bot{bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.75));padding-top:50px}
+.tvx.idle .tvx-top,.tvx.idle .tvx-bot{opacity:0}.tvx.idle{cursor:none}
+.tvx-name{display:flex;align-items:center;gap:8px;font-weight:900;font-size:18px;letter-spacing:-.4px}
+.tvx-name .dot{width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.tvx-now{flex:1;min-width:0;font-size:13px;opacity:.85}.tvx-now b{font-weight:800}
+.tvx-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;z-index:1}
+.tvx .sp{flex:1}
+@media(max-width:680px){.nw-row.tv-row{grid-auto-columns:70%}.tvx-top,.tvx-bot{padding:14px}}
 .view{display:none}.view.active{display:block}
 
 /* Featured */
@@ -2099,6 +2138,12 @@ textarea.setup-input{resize:vertical;font-family:inherit;margin-bottom:12px}
 </div>
 
 <script>
+// Console warning (like big sites have): people get tricked into pasting code that hands over their account
+console.log('%cStop!','color:#e5282a;font:900 56px Montserrat,system-ui,sans-serif;text-shadow:0 2px 0 #000');
+console.log("%cOh wow, you found the console. Very hacker of you.",'font:700 17px system-ui,sans-serif');
+console.log("%cA stranger told you to paste something here? Amazing idea. Truly. Nothing says 'great day' like handing them your leon.music account, your carefully curated playlists and, if you're an admin, the entire server. Go on, they seemed nice.",'font:600 15px system-ui,sans-serif;line-height:1.5');
+console.log("%cSure, leon.music is a tiny project that roughly nobody has heard of. Hackers are definitely not interested. Your Late Night playlist is totally safe. Nobody would ever. (Don't paste code you didn't write.)",'font:italic 600 13px system-ui,sans-serif;color:#8d8d98');
+
 // ═══════════════════════════════════════════════
 //  GENERATIVE COVER ART (fallback when no cover)
 // ═══════════════════════════════════════════════
@@ -4364,33 +4409,70 @@ async function tvRender(all){
     const r=await _tvPost({action:'start'});if(!r.ok){const x=await r.json().catch(()=>({}));alert(x.detail||'Could not start Music TV');}
     setTimeout(()=>tvRender(all),2500);};
 }
+// Live: a row on the Music Videos page — the channel's logo, then what's on and what's next, in the accent colour
 async function tvLive(box,t){
-  box.innerHTML=`<div class="tv-live"><video id="tvVideo" muted autoplay playsinline></video>
-      <div class="tv-chips"><span class="tv-chip live">Live</span><span class="tv-chip" id="tvViewers">${t.viewers+1} watching</span></div>
-      <div class="tv-msg" id="tvMsg">${t.starting?'Starting the channel…':'Tuning in…'}</div>
-      <div class="tv-ctl"><button class="tv-btn pri" id="tvSound">🔊 <span>Unmute</span></button><button class="tv-btn" id="tvFs">⛶ <span>Full screen</span></button>
-        ${isAdmin?'<button class="tv-btn" id="tvManage">⚙ <span>Manage</span></button>':''}</div></div>
-    <div class="tv-now" id="tvNow"></div>`;
-  const v=box.querySelector('#tvVideo'),msg=box.querySelector('#tvMsg'),snd=box.querySelector('#tvSound');
-  snd.onclick=()=>{v.muted=!v.muted;if(!v.muted){v.play().catch(()=>{});if(!audio.paused&&!(typeof _jamOn==='function'&&_jamOn()))audio.pause();}
-    snd.innerHTML=v.muted?'🔊 <span>Unmute</span>':'🔇 <span>Mute</span>';snd.classList.toggle('pri',v.muted);};
-  box.querySelector('#tvFs').onclick=()=>{const el=box.querySelector('.tv-live');document.fullscreenElement?document.exitFullscreen():el.requestFullscreen?.();};
-  if(isAdmin)box.querySelector('#tvManage').onclick=()=>tvManage();
-  v.onplaying=()=>{msg.style.display='none';};
-  const info=async()=>{let x;try{x=await api('/api/tv');}catch(_){return;}
+  const draw=x=>{
+    box.innerHTML='';
+    nwSection(box,`${x.name} · ${x.live?'Live':'Starting'}`);const r=nwRow(box,'tv-row');
+    const card=(inner,lbl,sub)=>{const c=document.createElement('div');c.className='tvr-card';c.innerHTML=inner+
+      `<div class="album-name">${esc(lbl)}</div><div class="album-artist">${esc(sub)}</div>`;c.onclick=()=>tvOpen();r.appendChild(c);return c;};
+    card(`<div class="tvr-logo"><span class="dot"></span><span>${esc(x.name)}</span></div>`,'Watch live',`${x.viewers} watching${isAdmin?'':''}`);
+    const th=(v,badge)=>`<div class="tvr-th ${v.thumb?'':'ph'}">${v.thumb?`<img src="/api/videos/${v.id}/thumb" alt="" loading="lazy">`:''}<span class="tvr-badge ${badge==='Now'?'':'next'}">${badge}</span><div class="tvr-play">▶</div></div>`;
+    if(x.now)card(th(x.now,'Now'),x.now.title,x.now.artist);
+    (x.next||[]).forEach(v=>card(th(v,'Up next'),v.title,v.artist));
+    if(isAdmin){const m=document.createElement('div');m.style.cssText='margin:-26px 0 34px';m.innerHTML='<button class="btn-secondary">⚙ Manage Music TV</button>';
+      m.querySelector('button').onclick=()=>tvManage();box.appendChild(m);}
+  };
+  draw(t);
+  _tvPoll=setInterval(async()=>{let x;try{x=await api('/api/tv');}catch(_){return;}
     if(!x.live&&!x.starting){tvDestroy();tvRender(_vdAll);return;}
-    box.querySelector('#tvViewers').textContent=`${x.viewers} watching`;
-    box.querySelector('#tvNow').innerHTML=x.now?`<span class="tv-chip live" style="font-size:10px">Now</span><b>${esc(x.now.title)}</b> · ${esc(x.now.artist)} <span style="margin-left:auto">${esc(x.name)}</span>`:'';};
-  info();_tvPoll=setInterval(info,5000);
-  let mp;try{mp=await tvLib();}catch(e){msg.textContent=e.message;return;}
-  if(!mp.getFeatureList().mseLivePlayback){msg.textContent="This browser can't play the live channel.";return;}
-  const go=()=>{if(!document.getElementById('tvVideo'))return;
-    if(_tvPlayer){try{_tvPlayer.destroy();}catch(_){}}
+    if(x.now?.id!==t.now?.id||x.viewers!==t.viewers){t=x;draw(x);}},6000);
+}
+// Full-screen live player for the channel
+let _tvxOpen=false,_tvxIdle=null;
+async function tvOpen(){
+  let o=document.getElementById('tvx');
+  if(!o){o=document.createElement('div');o.id='tvx';o.className='tvx';
+    o.innerHTML=`<video id="tvxVideo" autoplay playsinline></video><div class="tvx-msg" id="tvxMsg">Tuning in…</div>
+      <div class="tvx-top"><button class="vx-i" id="tvxClose" title="Close (Esc)">✕</button><div class="tvx-name"><span class="dot"></span><span id="tvxName"></span></div>
+        <span class="tv-chip live">Live</span><span class="tv-chip" id="tvxViewers"></span><span class="sp"></span><button class="vx-i" id="tvxFs" title="Full screen (F)">⛶</button></div>
+      <div class="tvx-bot"><div class="tvx-now" id="tvxNow"></div><button class="vx-i" id="tvxMute" title="Mute (M)">🔊</button></div>`;
+    document.body.appendChild(o);
+    const v=o.querySelector('#tvxVideo'),wake=()=>{o.classList.remove('idle');clearTimeout(_tvxIdle);_tvxIdle=setTimeout(()=>o.classList.add('idle'),2600);};
+    o.addEventListener('mousemove',wake);o.addEventListener('touchstart',wake,{passive:true});
+    o.querySelector('#tvxClose').onclick=()=>tvClose();
+    o.querySelector('#tvxFs').onclick=()=>{document.fullscreenElement?document.exitFullscreen():o.requestFullscreen?.();};
+    o.querySelector('#tvxMute').onclick=()=>{v.muted=!v.muted;o.querySelector('#tvxMute').textContent=v.muted?'🔇':'🔊';};
+    v.onplaying=()=>{o.querySelector('#tvxMsg').style.display='none';};
+    document.addEventListener('keydown',e=>{if(!_tvxOpen)return;const k=e.key.toLowerCase();
+      if(k==='escape'&&!document.fullscreenElement){tvClose();e.preventDefault();}
+      else if(k==='f'){o.querySelector('#tvxFs').click();e.preventDefault();}
+      else if(k==='m'){o.querySelector('#tvxMute').click();e.preventDefault();}},true);
+  }
+  const v=o.querySelector('#tvxVideo');
+  _tvxOpen=true;history.pushState({...(history.state||{}),vx:1},'');document.body.style.overflow='hidden';
+  requestAnimationFrame(()=>o.classList.add('on'));
+  if(!audio.paused&&!(typeof _jamOn==='function'&&_jamOn()))audio.pause();
+  o.querySelector('#tvxMsg').style.display='';o.querySelector('#tvxMsg').textContent='Tuning in…';
+  const info=async()=>{let x;try{x=await api('/api/tv');}catch(_){return;}
+    o.querySelector('#tvxName').textContent=x.name;o.querySelector('#tvxViewers').textContent=`${x.viewers} watching`;
+    o.querySelector('#tvxNow').innerHTML=x.now?`Now playing · <b>${esc(x.now.title)}</b> · ${esc(x.now.artist)}`:'';};
+  info();clearInterval(o._poll);o._poll=setInterval(info,5000);
+  let mp;try{mp=await tvLib();}catch(e){o.querySelector('#tvxMsg').textContent=e.message;return;}
+  if(!mp.getFeatureList().mseLivePlayback){o.querySelector('#tvxMsg').textContent="This browser can't play the live channel.";return;}
+  const go=()=>{if(!_tvxOpen)return;if(_tvPlayer){try{_tvPlayer.destroy();}catch(_){}}
     _tvPlayer=mp.createPlayer({type:'mpegts',isLive:true,url:new URL('/api/tv/stream.ts',location.href).href},
-      {enableWorker:true,liveBufferLatencyChasing:true,liveBufferLatencyMaxLatency:6,liveBufferLatencyMinRemain:1.5,lazyLoad:false,headers:_tok()?{'X-Admin-Token':_tok()}:undefined});
-    _tvPlayer.attachMediaElement(v);_tvPlayer.load();const pr=_tvPlayer.play();if(pr&&pr.catch)pr.catch(()=>{});
-    _tvPlayer.on(mp.Events.ERROR,()=>{msg.style.display='';msg.textContent='Reconnecting…';clearTimeout(_tvRetry);_tvRetry=setTimeout(go,3000);});};
-  setTimeout(go,t.starting?2500:0);
+      {enableWorker:true,liveBufferLatencyChasing:true,liveBufferLatencyMaxLatency:6,liveBufferLatencyMinRemain:1.5,headers:_tok()?{'X-Admin-Token':_tok()}:undefined});
+    _tvPlayer.attachMediaElement(v);_tvPlayer.load();const pr=_tvPlayer.play();if(pr&&pr.catch)pr.catch(()=>{v.muted=true;o.querySelector('#tvxMute').textContent='🔇';_tvPlayer.play();});
+    _tvPlayer.on(mp.Events.ERROR,()=>{o.querySelector('#tvxMsg').style.display='';o.querySelector('#tvxMsg').textContent='Reconnecting…';clearTimeout(_tvRetry);_tvRetry=setTimeout(go,3000);});};
+  go();
+}
+function tvClose(fromPop){
+  if(!_tvxOpen)return;_tvxOpen=false;const o=document.getElementById('tvx');
+  o.classList.remove('on','idle');document.body.style.overflow='';clearInterval(o._poll);clearTimeout(_tvRetry);
+  if(_tvPlayer){try{_tvPlayer.pause();_tvPlayer.unload();_tvPlayer.detachMediaElement();_tvPlayer.destroy();}catch(_){}_tvPlayer=null;}
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  if(!fromPop&&history.state&&history.state.vx)history.back();
 }
 async function tvManage(){
   let d;try{d=await (await fetch('/api/admin/tv',{headers:{'X-Admin-Token':_tok()}})).json();}catch(_){return;}
@@ -6433,7 +6515,8 @@ async function _runRoute(st){
   const m=document.querySelector('.main');if(m&&st.scroll!=null)setTimeout(()=>{m.scrollTop=st.scroll;},60);
 }
 window.addEventListener('popstate',e=>{
-  if(_vxOpen){vxClose(true);return;}             // Back closes the video player
+  if(_vxOpen){vxClose(true);return;}
+  if(_tvxOpen){tvClose(true);return;}             // Back closes the video player
   if(_npOpen)return;                          // Back just closed the Now Playing sheet
   const st=e.state;
   if(st&&st.route&&_shownHash&&location.hash===_shownHash)return;   // same page (e.g. Back just closed a sheet): don't rebuild it
