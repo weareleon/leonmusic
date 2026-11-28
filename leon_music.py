@@ -72,6 +72,16 @@ COVERS_DIR    = Path.home() / ".leon-music" / "playlist-covers"
 ARTIST_PICS_DIR = Path.home() / ".leon-music" / "artist-pics"
 FRONTEND_PATH = APP_DIR / "frontend.html"
 PORT          = 7733
+# The windowless exe has no console (sys.stdout/stderr are None), which crashes the web server's logging.
+# Send output to a log file instead, which is also handy for troubleshooting.
+if sys.stdout is None or sys.stderr is None:
+    try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _log = open(CONFIG_PATH.parent / "leon.music.log", "a", encoding="utf-8", buffering=1)
+    except OSError:
+        _log = open(os.devnull, "w")
+    sys.stdout = sys.stdout or _log
+    sys.stderr = sys.stderr or _log
 AUDIO_EXTS    = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".wav", ".opus", ".wma"}
 
 CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -6024,7 +6034,7 @@ import xml.etree.ElementTree as _ET
 import random as _random
 import subprocess as _subprocess
 
-APP_VERSION = "2.7.1"
+APP_VERSION = "2.7.2"
 SUBSONIC_VERSION = "1.16.1"
 _SUB_ARTICLES = "The El La Los Las Le Les Die Der Das"
 
@@ -8494,6 +8504,8 @@ def _tv_encoder():
             _tv["error"] = f"Couldn't start ffmpeg: {e}"[:240]; _tv["running"] = False; break
         _tv["proc"] = proc
         meta = {"id": v["id"], "title": v["title"], "artist": v["credit"] or v["folder"], "duration": dur, "thumb": bool(v["thumb"])}
+        _tv["order"] = order
+        _tv.setdefault("queued", []).append(meta)                           # encoded but not on air yet: "up next"
         _tv["q"].put((gen, "seg", meta))
         if order:
             threading.Thread(target=_tv_probe_cached, args=(order[0]["path"],), daemon=True).start()
@@ -8553,6 +8565,11 @@ def _tv_pacer():
                 except Exception:
                     pass
             _tv["now"] = item; _tv["started"] = _now(); _tv["error"] = ""
+            qd = _tv.get("queued") or []
+            while qd and qd[0] is not item:
+                qd.pop(0)
+            if qd:
+                qd.pop(0)
             continue
         _tv_send(item)
         _tv["sent"] += len(item)
@@ -8567,7 +8584,7 @@ def _tv_pacer():
 def tv_start():
     if _tv["running"] or not FFMPEG:
         return
-    _tv["running"] = True; _tv["error"] = ""; _tv["now"] = None; _tv["sent"] = 0; _tv["gen"] = 0
+    _tv["running"] = True; _tv["error"] = ""; _tv["now"] = None; _tv["sent"] = 0; _tv["gen"] = 0; _tv["queued"] = []; _tv["order"] = []
     _tv["q"] = _queue.Queue(maxsize=400)                                    # ~30 s of encoded video ready to go
     with _tv["lock"]:
         _tv["ring"].clear(); _tv["ring_bytes"] = 0
@@ -8601,7 +8618,10 @@ def tv_autostart():
 
 def _tv_public(c: dict) -> dict:
     n = _tv["now"]
-    return {"configured": bool(load_config().get("tv")), "live": _tv["running"] and bool(n), "starting": _tv["running"] and not n,
+    nxt = list(_tv.get("queued") or [])[:6]
+    for r in list(_tv.get("order") or [])[:6 - len(nxt)]:
+        nxt.append({"id": r["id"], "title": r["title"], "artist": r["credit"] or r["folder"], "thumb": bool(r["thumb"])})
+    return {"configured": bool(load_config().get("tv")), "live": _tv["running"] and bool(n), "starting": _tv["running"] and not n, "next": nxt,
             "name": c["name"], "now": n, "elapsed": (_now() - _tv["started"]) if n else 0, "viewers": len(_tv["clients"])}
 
 @api.get("/api/tv")
@@ -8668,7 +8688,7 @@ async def api_admin_tv_set(req: Request):
         return _tv_admin_view()
     if act == "skip":
         if _tv["running"]:
-            _tv["gen"] = _tv.get("gen", 0) + 1
+            _tv["gen"] = _tv.get("gen", 0) + 1; _tv["queued"] = []
         return _tv_admin_view()
     if "cfg" in b:
         cur = _tv_cfg(); new = b["cfg"] or {}

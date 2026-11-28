@@ -17,6 +17,13 @@ A self-hosted music player that lives in your system tray. Point it at a folder 
 - **Light and dark themes**, responsive layout, mobile friendly.
 - Just two files: `leon_music.py` (server and tray app) and `frontend.html` (the player UI).
 
+## What's new in 2.7.2
+
+- **Windows installer**: download `leon.music-setup.exe` from the release and run it. A custom leon.music installer (no admin rights, Start menu shortcut, optional start with Windows) that also updates and uninstalls. Build it yourself with `python installer/build.py`.
+- **Music TV** is now a row on the Music Videos page (channel logo, now playing, up next in your accent colour) that opens a full-screen live player.
+- Fixed: the windowless exe couldn't start its web server (it now logs to `.leon-music/leon.music.log`).
+- A friendly warning in the browser console, and a note for anyone reading the page source.
+
 ## What's new in 2.7.1
 
 - **Server status page**: open `/status` to see how the computer running leon.music is doing: CPU, memory, storage, uptime, listeners, the library, radio stations and Music TV, with anything that needs attention at the top.
