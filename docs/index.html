@@ -11,23 +11,26 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%23e5282a'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script>/* Rewind season: December (or ?rewind) dresses the site in End of Year Rewind colours */
+if(new Date().getMonth()===11||/[?&]rewind\b/.test(location.search))document.documentElement.classList.add('rewind-season');</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="nav"><div class="nav-in">
   <a class="brand" href="./"><i></i>leon.music</a>
   <nav class="nav-links" id="navLinks">
-    <a href="#features">Features</a><a href="#social">Friends</a><a href="#radio">Live radio</a><a href="#mixes">DJ mixes</a><a href="#rewind">Rewind</a>
+    <a href="#features">Features</a><a href="#social">Friends</a><a href="#federation">Federation</a><a href="#radio">Live radio</a><a href="#mixes">DJ mixes</a><a href="#rewind">Rewind</a>
     <a href="#install">Install</a><a href="compare.html">Compare</a><a href="docs.html">Docs</a>
   </nav>
   <a class="btn sm gh" href="https://github.com/weareleon/leonmusic">GitHub</a>
   <a class="btn sm pri" href="https://github.com/weareleon/leonmusic/releases/latest">Download</a>
   <button class="menu-btn" aria-label="Menu" aria-expanded="false" onclick="const n=document.getElementById('navLinks');n.classList.toggle('open');this.setAttribute('aria-expanded',n.classList.contains('open'))">☰</button>
 </div></header>
+<a class="rw-strip" href="index.html#rewind"><span class="rw-dot"></span><b>Rewind 2026</b> is here: your year in music, as a story <span class="rw-go">See it →</span></a>
 
 <main>
 <section class="hero center"><div class="wrap">
-  <a class="pill" href="https://github.com/weareleon/leonmusic/releases/latest"><b>v2.7</b>Music videos &amp; Music TV →</a>
+  <a class="pill" href="https://github.com/weareleon/leonmusic/releases/latest"><b>v2.9</b>End of Year Rewind &amp; federation →</a>
   <h1>Your music. Your server. <em>Your radio.</em></h1>
   <p class="lead">leon.music turns a folder of songs into your own streaming service, with search, charts, personal mixes, synced lyrics, friends, Rewind and live radio stations. It runs on your computer: no cloud, no subscription, no tracking.</p>
   <div class="cta">
@@ -182,8 +185,40 @@
   </div>
 </div></section>
 
+<section id="federation" style="padding-top:0"><div class="wrap">
+  <div class="show">
+    <div class="txt">
+      <div class="eyebrow">Federation</div>
+      <h2>Friends on other servers</h2>
+      <p class="lead">Link your server with a friend's leon.music server and it feels like one network. Only names, playlists and what's playing travel between servers. Your music files never leave yours.</p>
+      <ul>
+        <li><span><b>Linked servers</b>: both admins approve, and every request between servers is signed.</span></li>
+        <li><span><b>Friends as user@server</b>: see what they're playing, and the places you can chat with them (Discord, Telegram, X and more).</span></li>
+        <li><span><b>Jams across servers</b>: each server plays its own copy of the song, in sync.</span></li>
+        <li><span><b>Send playlists</b>: their server matches the songs to its own library.</span></li>
+        <li><span><b>Radio</b> from linked servers, and <b>Mastodon</b> users can follow your profile.</span></li>
+      </ul>
+    </div>
+    <div class="stack glow" style="--g:#0a84ff">
+      <div class="window"><div class="bar"><span></span><span></span><span></span><em>Friends</em></div><img class="zoomable" src="assets/fed-friends.jpg" alt="Friends on other servers, with Join Jam and Send playlist" loading="lazy"></div>
+      <div class="window"><img class="zoomable" src="assets/chat-links.jpg" alt="Chat links on a friend's profile" loading="lazy"></div>
+    </div>
+  </div>
+</div></section>
+
 <section id="rewind"><div class="wrap">
-  <div class="show flip">
+  <div class="rw-show">
+    <div class="eyebrow">End of Year Rewind</div>
+    <h2>Your year in music, as a story</h2>
+    <p class="lead">Every December, tap the Rewind banner on Home. Your year plays out slide by slide, with your own songs as the soundtrack.</p>
+    <div class="rw-feats"><span>⏱ Minutes &amp; days listened</span><span>🎤 Top artists</span><span>🎵 Song of the year</span><span>💿 Top album &amp; genre</span><span>🎶 A two-song soundtrack</span><span>⤴ Share or save as an image</span></div>
+    <div class="phones">
+      <div class="phone"><img class="zoomable" src="assets/rw-genre.jpg" alt="Rewind story: your top genre" loading="lazy"></div>
+      <div class="phone"><img class="zoomable" src="assets/rw-summary.jpg" alt="Rewind story: the summary slide" loading="lazy"></div>
+      <div class="phone"><img class="zoomable" src="assets/rw-share.jpg" alt="The Rewind share image" loading="lazy"></div>
+    </div>
+  </div>
+  <div class="show flip" style="margin-top:110px">
     <div class="txt">
       <div class="eyebrow">Rewind</div>
       <h2>See how you listen</h2>
@@ -191,7 +226,7 @@
       <ul>
         <li><span><b>Weekly Rewind</b>: minutes listened, your top artists and songs, a day-by-day chart and new discoveries.</span></li>
         <li><span><b>Rewind</b> by year and month, plus a playlist of your top songs for every year.</span></li>
-        <li><span><b>End of Year Rewind</b> lands on the home page every December.</span></li>
+        <li><span><b>End of Year Rewind</b>: the story above, every December.</span></li>
       </ul>
     </div>
     <div class="stack glow" style="--g:#ff9f0a">

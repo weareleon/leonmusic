@@ -8,6 +8,8 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%23e5282a'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script>/* Rewind season: December (or ?rewind) dresses the site in End of Year Rewind colours */
+if(new Date().getMonth()===11||/[?&]rewind\b/.test(location.search))document.documentElement.classList.add('rewind-season');</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,6 +22,7 @@
   <a class="btn sm pri" href="https://github.com/weareleon/leonmusic/releases/latest">Download</a>
   <button class="menu-btn" aria-label="Menu" aria-expanded="false" onclick="const n=document.getElementById('navLinks');n.classList.toggle('open');this.setAttribute('aria-expanded',n.classList.contains('open'))">☰</button>
 </div></header>
+<a class="rw-strip" href="index.html#rewind"><span class="rw-dot"></span><b>Rewind 2026</b> is here: your year in music, as a story <span class="rw-go">See it →</span></a>
 
 <div class="docs">
 <aside class="toc" aria-label="On this page">
@@ -29,6 +32,8 @@
   <a href="#home">Home &amp; Made for You</a><a href="#search">Search, genres &amp; decades</a><a href="#new">New &amp; Charts</a><a href="#rewind">Rewind</a><a href="#christmas">Christmas</a><a href="#likes">Likes &amp; playlists</a><a href="#covers">Playlist covers</a><a href="#lyrics">Lyrics</a><a href="#albums">Album pages</a><a href="#artists">Artist pages</a><a href="#explicit">Explicit songs</a><a href="#up-next">Up Next &amp; Autoplay</a>
   <b>Sharing</b>
   <a href="#accounts">Accounts &amp; logins</a><a href="#profiles">Profiles &amp; friends</a><a href="#jam">Jam: listen together</a><a href="#phone">On your phone</a><a href="#remote">Listening from anywhere</a>
+  <b>Federation</b>
+  <a href="#federation">What it is</a><a href="#fed-link">Linking servers</a><a href="#fed-friends">Friends on other servers</a><a href="#fed-jam">Jams across servers</a><a href="#fed-playlists">Sending playlists</a><a href="#fed-radio">Radio</a><a href="#mastodon">Mastodon</a>
   <b>Live radio</b>
   <a href="#radio">What it is</a><a href="#radio-how">How it works</a><a href="#icecast">Install Icecast</a><a href="#radio-setup">Setting up stations</a><a href="#radio-listen">Listening</a><a href="#radio-manage">Managing &amp; fixes</a><a href="#lists">Station Lists</a><a href="#streams">Internet radio streams</a>
   <b>Music videos</b>
@@ -102,7 +107,14 @@ python leon_music.py</pre></div>
 <figure><div class="window"><img class="zoomable" src="assets/weekly-rewind.jpg" alt="Weekly Rewind" loading="lazy"></div></figure>
 <ul><li><b>Weekly Rewind</b> (open it from Search): minutes this week compared with last week, plays, a day-by-day chart, top artists and songs, and artists played for the first time.</li>
 <li><b>Rewind</b>: pick a year and month to see minutes, top artists, songs and albums, plus that year's Rewind playlist.</li>
-<li><b>End of Year Rewind</b>: every December a banner on Home opens a summary of the whole year.</li></ul>
+<li><b>End of Year Rewind</b>: every December a banner on Home opens your year as a full-screen story (see below).</li></ul>
+<h3 id="rewind-story">End of Year Rewind</h3>
+<div class="duo"><div class="window" style="max-width:280px;margin:0 auto;width:100%"><img class="zoomable" src="assets/rw-genre.jpg" alt="Rewind story: top genre" loading="lazy"></div><div class="window" style="max-width:280px;margin:0 auto;width:100%"><img class="zoomable" src="assets/rw-summary.jpg" alt="Rewind story: summary" loading="lazy"></div></div>
+<ul><li>A loading screen gets your stats and the soundtrack ready first, so the story starts straight away.</li>
+<li>Slides: your minutes and days listened, top genre, top artist and top 5, your song of the year and top songs, your top album, then a summary.</li>
+<li><b>Soundtrack:</b> a song by your top artist plays first, then it crossfades to your song of the year. 🔊 mutes it.</li>
+<li>Tap the right side (or →) to go forward, the left side to go back. Hold to pause. Esc closes it.</li>
+<li><b>Share</b> (⤴) makes a story-sized image. Share it with your device's share menu, or save it. If you've turned on Mastodon following, you can also post it to your followers.</li></ul>
 <p>Minutes assume a counted song was played in full, so totals are a close estimate.</p>
 
 <h2 id="up-next">Up Next &amp; Autoplay</h2>
@@ -183,6 +195,9 @@ python leon_music.py</pre></div>
 <p><b>Friends</b> (in the sidebar): search everyone on the server, send requests, accept or decline them, and see what your friends are playing right now. Both people have to agree; removing a friend removes it for both.</p>
 <figure><div class="window"><img class="zoomable" src="assets/friends-mix.jpg" alt="Friends Mix" loading="lazy"></div><figcaption>The <b>Friends Mix</b> in Made for You: what your friends played in the last three weeks, with who played what.</figcaption></figure>
 <p>New profiles share listening with <b>friends only</b>. Friends who choose <i>only me</i> are left out of your Friends Mix.</p>
+<h3 id="chat-links">Chat links</h3>
+<figure><div class="window"><img class="zoomable" src="assets/chat-links.jpg" alt="Chat with alex: Discord, Telegram, X, Instagram" loading="lazy"></div></figure>
+<p>In <b>Edit profile</b>, fill in where friends can reach you: <b>Discord, Telegram, X, Instagram, WhatsApp, Signal, Mastodon</b> or any other link. They show as <b>Chat with …</b> buttons on your profile, <b>for friends only</b> (friends on linked servers see them too). Discord has no profile links, so its button copies your name. Leave a field empty to hide it.</p>
 
 <h2 id="jam">Jam: listen together</h2>
 <div class="duo wide"><div class="window"><img class="zoomable" src="assets/jam.jpg" alt="A Jam with three people" loading="lazy"></div><div class="window" style="max-width:300px;margin:0 auto;width:100%"><img class="zoomable" src="assets/m-jam.jpg" alt="The Jam bar on a phone" loading="lazy"></div></div>
@@ -198,6 +213,40 @@ python leon_music.py</pre></div>
 <li>Reloading the page or locking your phone is fine: you're put back in the Jam, in sync.</li>
 <li>Jams need user accounts. Each person's plays still count for their own Rewind, charts and scrobbles.</li></ul>
 <div class="note tip"><span>💡</span><span><b>How it stays in sync:</b> the server keeps the Jam's clock (which song, where, playing or paused) and pushes every change instantly. Each device streams the music itself and quietly corrects itself if it drifts more than about half a second.</span></div>
+
+<h2 id="federation">Federation: what it is</h2>
+<p><b>Federation</b> links your leon.music server with friends' servers. People on linked servers can be friends, Jam together, send each other playlists and listen to each other's radio.</p>
+<div class="note tip"><span>🔒</span><span><b>Your music never leaves your server.</b> Only names, profile photos, what's playing, song lists and Jam timing travel between servers. When a friend's server doesn't have a song, it's skipped for them, never sent over.</span></div>
+
+<h2 id="fed-link">Linking servers</h2>
+<figure><div class="window"><img class="zoomable" src="assets/fed-admin.jpg" alt="Admin: Linked servers" loading="lazy"></div></figure>
+<ol><li>Both servers need their <b>public address</b> set (Admin → <b>Email</b> → <i>Public address of this server</i>), and must be reachable from each other.</li>
+<li>In Admin → <b>Linked servers</b>, enter the other server's address and press <b>Send link request</b>.</li>
+<li>The other admin sees <i>Wants to link with you</i> and presses <b>Approve</b>. Now both say <b>Linked</b>.</li></ol>
+<p>Every request between linked servers is signed with keys the two servers swapped when they linked, so nobody else can pretend to be your friend's server. <b>Unlink</b> stops everything at once, for both sides.</p>
+
+<h2 id="fed-friends">Friends on other servers</h2>
+<figure><div class="window"><img class="zoomable" src="assets/fed-friends.jpg" alt="Friends on other servers" loading="lazy"></div></figure>
+<p>Once your server is linked, the <b>Friends</b> page shows <b>Friends on other servers</b> and your address, like <code>@sam@music.example.com</code>. Add someone as <b>user@server</b>; they accept or decline it on their server. Friends show what they're playing (following their privacy settings), plus buttons to <b>Join Jam</b>, <b>Chat</b> and <b>Send playlist</b>.</p>
+
+<h2 id="fed-jam">Jams across servers</h2>
+<ul><li>When a friend on another server is hosting a Jam, press <b>Join Jam</b> next to them, or type <code>CODE@server</code> in the Jam box.</li>
+<li>The host's server keeps the clock and the queue. <b>Each server plays its own copy</b> of each song, in sync.</li>
+<li>If your server doesn't have a song, you'll see <i>isn't on this server</i> and it stays quiet for you until the next one.</li>
+<li>Playing, pausing, skipping and adding songs work from either side, following the host's <i>Everyone can control playback</i> setting.</li></ul>
+
+<h2 id="fed-playlists">Sending playlists</h2>
+<p>Press <b>Send playlist</b> next to a friend on another server and pick one of yours. Only the list of songs is sent. Their server matches each song by title and artist against its own library and shows it under <b>Playlists from other servers</b>, with how many songs it found and which are missing. They can <b>Play</b> it, <b>Save</b> it to their playlists, or <b>Dismiss</b> it.</p>
+
+<h2 id="fed-radio">Radio from linked servers</h2>
+<p>Live stations on linked servers appear in <b>Radio</b>, labelled <i>From &lt;server&gt;</i>. Only stations that are reachable from the internet are shared (their Icecast has a public address), and you listen to them directly from that server's Icecast.</p>
+
+<h2 id="mastodon">Mastodon &amp; the fediverse</h2>
+<ul><li>Turn on <b>Let people follow me from Mastodon</b> in Edit profile → Privacy. Your address is shown there, like <code>@sam@music.example.com</code>.</li>
+<li>Anyone on Mastodon (or another fediverse app) can search for it and follow you.</li>
+<li>Followers get a post when you share a playlist, and you can post your Rewind from its share screen (🐘 <b>Post to followers</b>).</li>
+<li>Your listening history and music are never posted.</li></ul>
+<div class="note"><span>ℹ️</span><span>Mastodon needs your server on a real <b>https</b> address (for example through a reverse proxy or a tunnel) with the public address set in Admin → Email.</span></div>
 
 <h2 id="phone">On your phone</h2>
 <div class="duo"><div class="window" style="max-width:300px;margin:0 auto"><img class="zoomable" src="assets/m-library.jpg" alt="Library tab on a phone" loading="lazy"></div><div class="window" style="max-width:300px;margin:0 auto"><img class="zoomable" src="assets/m-nowplaying.jpg" alt="Now Playing on a phone" loading="lazy"></div></div>

@@ -964,6 +964,8 @@ def _station(sid: str):
     if sid.startswith("live-"):                       # one of our own broadcast stations
         st = next((s for s in _live_stations() if s["id"] == sid), None)
         return st and {**st, "bc": st["sid"]}
+    if sid.startswith("fed-"):                        # a station on a linked server
+        return _fed_radio.get(sid)
     return next((s for s in _stations() if s.get("id") == sid), None)
 
 @api.get("/api/radio/stations")
@@ -971,7 +973,7 @@ def api_radio_stations():
     return _live_stations() + [
         {"id": s["id"], "name": s["name"], "url": s["url"], "logo": s.get("logo", ""),
          "genre": s.get("genre", "")}
-        for s in _stations()]
+        for s in _stations()] + _fed_radio_refresh()
 
 @api.post("/api/admin/radio")
 async def api_admin_radio_add(req: Request):
@@ -3554,7 +3556,8 @@ def init_profiles_db():
     cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
     for col, decl in (("display_name", "TEXT"), ("bio", "TEXT DEFAULT ''"), ("avatar", "TEXT DEFAULT ''"),
                       ("activity_vis", "TEXT DEFAULT 'friends'"), ("show_top", "INTEGER DEFAULT 1"),
-                      ("likes_public", "INTEGER DEFAULT 0"), ("profile_done", "INTEGER DEFAULT 0")):
+                      ("likes_public", "INTEGER DEFAULT 0"), ("profile_done", "INTEGER DEFAULT 0"), ("fediverse", "INTEGER DEFAULT 0"),
+                      ("socials", "TEXT DEFAULT '{}'")):
         if col not in cols:
             db.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
     db.executescript("""
@@ -3567,6 +3570,30 @@ def init_profiles_db():
 
 init_profiles_db()
 _VIS = ("everyone", "friends", "private")
+# Where friends can chat with you: shown on your profile to friends only (and to friends on linked servers)
+_SOCIALS = ("discord", "telegram", "x", "instagram", "whatsapp", "signal", "mastodon", "link")
+
+def _socials(r) -> dict:
+    try:
+        d = json.loads(r["socials"] or "{}")
+    except (ValueError, TypeError, IndexError, KeyError):
+        return {}
+    return {k: str(d[k])[:120] for k in _SOCIALS if d.get(k)}
+
+def _clean_socials(d) -> dict:
+    out = {}
+    for k in _SOCIALS:
+        v = re.sub(r"[\s<>\"']", "", str((d or {}).get(k) or ""))[:120]
+        if not v:
+            continue
+        if k == "link":
+            v = _clean_url(v if "://" in v else "https://" + v)
+            if not v:
+                raise HTTPException(400, "The website link must start with http:// or https://")
+        elif k != "discord":
+            v = v.lstrip("@")
+        out[k] = v
+    return out
 
 def _me_user(req: Request) -> dict:
     """Profiles and friends are for user accounts only."""
@@ -3616,7 +3643,8 @@ def api_my_profile(req: Request):
     db.close()
     return {"username": r["username"], "display_name": r["display_name"] or "", "bio": r["bio"] or "",
             "avatar": r["avatar"] or "", "activity_vis": r["activity_vis"] or "friends", "show_top": bool(r["show_top"]),
-            "likes_public": bool(r["likes_public"]), "profile_done": bool(r["profile_done"]), "playlists": pls}
+            "likes_public": bool(r["likes_public"]), "profile_done": bool(r["profile_done"]), "playlists": pls,
+            "socials": _socials(r), "fediverse": bool(r["fediverse"]), "fedi_handle": f"@{r['username']}@{_urlparse(_link_base(req)).netloc}"}
 
 @api.patch("/api/me/profile")
 async def api_edit_profile(req: Request):
@@ -3645,7 +3673,9 @@ async def api_edit_profile(req: Request):
             if body["activity_vis"] not in _VIS:
                 raise HTTPException(400, "activity_vis must be everyone, friends or private")
             db.execute("UPDATE users SET activity_vis=? WHERE id=?", (body["activity_vis"], u["id"]))
-        for k in ("show_top", "likes_public", "profile_done"):
+        if "socials" in body:
+            db.execute("UPDATE users SET socials=? WHERE id=?", (json.dumps(_clean_socials(body["socials"])), u["id"]))
+        for k in ("show_top", "likes_public", "profile_done", "fediverse"):
             if k in body:
                 db.execute(f"UPDATE users SET {k}=? WHERE id=?", (1 if body[k] else 0, u["id"]))
         if isinstance(body.get("public_playlists"), list):   # ids of the playlists to show on the profile
@@ -3680,6 +3710,7 @@ def api_profile(username: str, req: Request):
     rel = _relation(db, me["id"], uid)
     see = _can_see_activity(rel, r["activity_vis"] or "friends")
     out = {**_user_card(r), "bio": r["bio"] or "", "relation": rel, "activity_hidden": not see,
+           "socials": _socials(r) if rel in ("self", "friends") else {},
            "friends": [_user_card(f) for f in db.execute(
                f"SELECT username,display_name,avatar FROM users WHERE id IN ({','.join('?' * len(fids))})", fids)]
            if (fids := _friend_ids(db, uid)) else [],
@@ -3936,7 +3967,11 @@ async def fed_user_in(req: Request):
         db.close(); raise HTTPException(404, "No one by that name")
     f = db.execute("SELECT status FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=?", (r["id"], row["id"], viewer)).fetchone()
     rel = "friends" if f and f["status"] == "ok" else "none"
-    out = {**_user_card(r), "bio": r["bio"] or "", "now": None, "recent": []}
+    out = {**_user_card(r), "bio": r["bio"] or "", "now": None, "recent": [], "jam": None, "socials": {}}
+    if rel == "friends":
+        out["socials"] = _socials(r)
+        j = next((x for x in _jams.values() if not x.get("ended") and x["host"] == r["id"]), None)
+        out["jam"] = j and j["id"]
     if r["avatar"] and len(r["avatar"]) > 60_000:
         out["avatar"] = ""
     if _can_see_activity(rel, r["activity_vis"] or "friends"):
@@ -4046,7 +4081,7 @@ async def api_fed_friends(req: Request):
         if r["status"] == "ok":
             try:
                 info = _fed_call(r, "/fed/user", {"viewer": me["username"], "user": r["remote_user"]}, 4, base)
-                c.update({k: info.get(k) for k in ("display_name", "avatar", "now")})
+                c.update({k: info.get(k) for k in ("display_name", "avatar", "now", "jam", "socials")})
                 c["display_name"] = c["display_name"] or r["remote_user"]
             except HTTPException:
                 c["offline"] = True
@@ -6158,6 +6193,10 @@ def email_friend_event(from_uid: int, to_uid: int, accepted: bool):
                key=f"req:{from_uid}:{int(_now() // 86400)}")
 
 def email_playlist_shared(owner: int, pid: int):
+    try:
+        ap_playlist_shared(owner, pid)
+    except Exception:
+        pass
     db = get_db()
     o = db.execute("SELECT username,display_name FROM users WHERE id=?", (owner,)).fetchone()
     p = db.execute("SELECT name FROM user_playlists WHERE id=?", (pid,)).fetchone()
@@ -6395,7 +6434,7 @@ import xml.etree.ElementTree as _ET
 import random as _random
 import subprocess as _subprocess
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.9.0"
 SUBSONIC_VERSION = "1.16.1"
 _SUB_ARTICLES = "The El La Los Las Le Les Die Der Das"
 
@@ -8096,7 +8135,10 @@ def _jam_track_rows(ids: list) -> dict:
     db.close()
     return rows
 
-def _jam_card(uid: int) -> dict:
+def _jam_card(uid) -> dict:
+    if isinstance(uid, str):                           # someone on a linked server: "user@host"
+        u, _, h = uid.partition("@")
+        return {"id": uid, "username": uid, "display_name": f"{u} ({h})", "avatar": ""}
     db = get_db()
     r = db.execute("SELECT id,username,display_name,avatar FROM users WHERE id=?", (uid,)).fetchone()
     db.close()
@@ -8123,8 +8165,9 @@ def _jam_state(j: dict, me: int) -> dict:
     return {"id": j["id"], "host": j["host"], "is_host": j["host"] == me, "allow_control": j["allow_control"],
             "can_control": j["host"] == me or j["allow_control"], "version": j["version"],
             "queue": j["queue"], "idx": j["idx"], "playing": j["playing"], "pos": j["pos"], "updated": j["updated"],
-            "server_now": now, "ended": j.get("ended", False),
-            "members": [dict(_jam_card(uid), here=now - m["seen"] < 25, host=uid == j["host"])
+            "server_now": now, "ended": j.get("ended", False), "remote": bool(j.get("remote")),
+            "members": j["rmembers"] if j.get("remote") else
+                       [dict(_jam_card(uid), here=now - m["seen"] < 25, host=uid == j["host"])
                         for uid, m in j["members"].items()]}
 
 def _jam_get(code: str, u: dict, need_member=True) -> dict:
@@ -8201,6 +8244,8 @@ def api_my_jam(req: Request):
 @api.post("/api/jam/{code}/join")
 def api_jam_join(code: str, req: Request):
     u = _jam_user(req)
+    if "@" in code:
+        return _jam_join_remote(code, u)
     _rate_check(req)
     with _jam_lock:
         j = _jams.get(code.upper())
@@ -8226,6 +8271,19 @@ def api_jam_join(code: str, req: Request):
 def api_jam_leave(code: str, req: Request):
     """Leave; when the host leaves, the Jam ends for everyone."""
     u = _jam_user(req)
+    if (m := _jams.get(code.upper())) and m.get("remote"):
+        with _jam_lock:
+            m["members"].pop(u["id"], None); m["version"] += 1
+            if not m["members"]:
+                m.update(ended=True, updated=_now())
+        try:
+            _fed_call(m["remote"]["srv"], "/fed/jam/leave", {"code": m["remote"]["code"], "user": u["username"]}, 5)
+        except HTTPException:
+            pass
+        return {"status": "ok"}
+    return _jam_leave(code, u)
+
+def _jam_leave(code: str, u: dict):
     with _jam_lock:
         j = _jam_get(code, u)
         if j["host"] == u["id"]:
@@ -8239,6 +8297,12 @@ def api_jam_leave(code: str, req: Request):
 async def api_jam_control(code: str, req: Request):
     u = _jam_user(req)
     b = await req.json()
+    b.pop("_entries", None)
+    if (m := _jams.get(code.upper())) and m.get("remote"):
+        return await run_in_threadpool(_jam_fwd, m, u, "control", b)
+    return _jam_control(code, u, b)
+
+def _jam_control(code: str, u: dict, b: dict):
     act = b.get("action")
     with _jam_lock:
         j = _jam_get(code, u)
@@ -8268,7 +8332,7 @@ async def api_jam_control(code: str, req: Request):
         elif act == "load":
             # Pressing play on an album/playlist during a Jam: it replaces what's coming up, for everyone
             ids = [int(i) for i in (b.get("track_ids") or []) if str(i).isdigit()][:500]
-            new = _jam_entries(ids, _jam_card(u["id"]))
+            new = b["_entries"] if "_entries" in b else _jam_entries(ids, _jam_card(u["id"]))
             if not new:
                 raise HTTPException(400, "Nothing to play")
             j["queue"] = j["queue"][:j["idx"] + 1] + new
@@ -8283,11 +8347,17 @@ async def api_jam_add(code: str, req: Request):
     """Anyone in the Jam can add songs: to the end, or to play next."""
     u = _jam_user(req)
     b = await req.json()
+    b.pop("_entries", None)
+    if (m := _jams.get(code.upper())) and m.get("remote"):
+        return await run_in_threadpool(_jam_fwd, m, u, "queue", b)
+    return _jam_add(code, u, b)
+
+def _jam_add(code: str, u: dict, b: dict):
     ids = [int(i) for i in (b.get("track_ids") or []) if str(i).isdigit()][:100]
     with _jam_lock:
         j = _jam_get(code, u)
         _jam_tick(j)
-        new = _jam_entries(ids, _jam_card(u["id"]))
+        new = b["_entries"] if "_entries" in b else _jam_entries(ids, _jam_card(u["id"]))
         if len(j["queue"]) + len(new) > 1000:
             raise HTTPException(400, "The Jam's queue is full")
         if b.get("next"):
@@ -8303,6 +8373,11 @@ async def api_jam_add(code: str, req: Request):
 def api_jam_remove(code: str, entry: str, req: Request):
     """You can remove songs you added; the host can remove any. The song that's playing can't be removed."""
     u = _jam_user(req)
+    if (m := _jams.get(code.upper())) and m.get("remote"):
+        return _jam_fwd(m, u, "remove", {"entry": entry})
+    return _jam_remove(code, entry, u)
+
+def _jam_remove(code: str, entry: str, u: dict):
     with _jam_lock:
         j = _jam_get(code, u)
         _jam_tick(j)
@@ -8359,6 +8434,596 @@ async def api_jam_events(code: str, req: Request):
             await asyncio.sleep(0.25)
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+# ── Federation: Jams, playlists and radio across linked servers ───────────────
+# A Jam on another server is mirrored here: the host server keeps the clock and the queue as song names, and each
+# server plays its own copy of each song. Songs this server doesn't have are marked missing and stay silent here.
+def _fed_match(items: list) -> list:
+    """Find our own copy of songs described by title/artist. Returns a track row per item, or None."""
+    if not items:
+        return []
+    db = get_db()
+    out = []
+    for it in items:
+        t, a = str(it.get("title") or "").strip(), str(it.get("artist") or "").strip()
+        r = db.execute(f"SELECT {_TRACK_COLS},mix_id,mix_start,mix_end FROM tracks WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND mix_id IS NULL LIMIT 1", (t, a)).fetchone() \
+            or (a and db.execute(f"SELECT {_TRACK_COLS},mix_id,mix_start,mix_end FROM tracks WHERE lower(title)=lower(?) AND lower(artist) LIKE lower(?) AND mix_id IS NULL LIMIT 1",
+                                 (t, f"%{a.split(',')[0].split(' feat')[0].strip()}%")).fetchone())
+        out.append(dict(r) if r else None)
+    db.close()
+    return out
+
+_META = ("title", "artist", "album", "duration")
+
+def _meta_of(e: dict) -> dict:
+    return {k: e.get(k) for k in _META}
+
+def _fed_entries(items: list, by: dict) -> list:
+    """Queue entries from song names (from another server); songs we don't have are kept but marked missing."""
+    out = []
+    for it, r in zip(items, _fed_match(items)):
+        base = {**r, "missing": False} if r else {"id": 0, **_meta_of(it), "missing": True}
+        base["duration"] = it.get("duration") or base.get("duration") or 0
+        out.append({**base, "entry": secrets.token_hex(4), "added_by": by.get("display_name") or by.get("username"),
+                    "added_by_id": by.get("id")})
+    return out
+
+def _fed_jam_state(j: dict, key: str) -> dict:
+    st = _jam_state(j, key)
+    st["queue"] = [{**_meta_of(e), "entry": e["entry"], "added_by": e.get("added_by"),
+                    "added_by_id": e.get("added_by_id")} for e in st["queue"]]
+    return st
+
+def _fed_member(row, user: str) -> str:
+    return f"{str(user)[:40]}@{_urlparse(row['url']).netloc}"
+
+def _fed_jam_get(row, b: dict):
+    j = _jams.get(str(b.get("code") or "").upper())
+    if not j or j.get("ended") or j.get("remote"):
+        raise HTTPException(404, "That Jam has ended")
+    return j
+
+@api.post("/fed/jam/join")
+async def fed_jam_join(req: Request):
+    row, b = await _fed_verify(req)
+    key = _fed_member(row, b.get("user"))
+    with _jam_lock:
+        j = _fed_jam_get(row, b)
+        if key not in j["members"]:
+            if len(j["members"]) >= JAM_MAX_MEMBERS:
+                raise HTTPException(400, "This Jam is full")
+            j["members"][key] = {"seen": _now()}
+            j["version"] += 1
+        return _fed_jam_state(j, key)
+
+@api.post("/fed/jam/state")
+async def fed_jam_state(req: Request):
+    row, b = await _fed_verify(req)
+    with _jam_lock:
+        j = _fed_jam_get(row, b)
+        users = [_fed_member(row, x) for x in (b.get("here") or [])][:JAM_MAX_MEMBERS]
+        for k in users:
+            if k in j["members"]:
+                j["members"][k]["seen"] = _now()
+        return _fed_jam_state(j, users[0] if users else "")
+
+@api.post("/fed/jam/leave")
+async def fed_jam_leave(req: Request):
+    row, b = await _fed_verify(req)
+    key = _fed_member(row, b.get("user"))
+    with _jam_lock:
+        j = _jams.get(str(b.get("code") or "").upper())
+        if j and key in j["members"]:
+            j["members"].pop(key, None); j["version"] += 1
+    return {"ok": True}
+
+@api.post("/fed/jam/act")
+async def fed_jam_act(req: Request):
+    """Play/pause/skip/add from someone on a linked server. Songs arrive as names and are matched to our library."""
+    row, b = await _fed_verify(req)
+    key = _fed_member(row, b.get("user"))
+    u = {"id": key, "username": key}
+    op, body = b.get("op"), dict(b.get("body") or {})
+    with _jam_lock:
+        j = _fed_jam_get(row, b)
+        if key not in j["members"]:
+            raise HTTPException(403, "Join the Jam first")
+    if op in ("control", "queue") and isinstance(body.get("songs"), list):
+        body["_entries"] = _fed_entries(body["songs"][:300], _jam_card(key))
+    if op == "control":
+        _jam_control(j["id"], u, body)
+    elif op == "queue":
+        _jam_add(j["id"], u, body)
+    elif op == "remove":
+        _jam_remove(j["id"], str(body.get("entry") or ""), u)
+    else:
+        raise HTTPException(400, "Unknown action")
+    with _jam_lock:
+        return _fed_jam_state(j, key)
+
+def _jam_mirror_apply(m: dict, st: dict):
+    """Copy the host server's Jam state into our mirror (clock converted to our time, songs matched to our library)."""
+    if st.get("ended"):
+        m.update(ended=True, updated=_now()); m["version"] += 1
+        return
+    names = [(e.get("entry"), e.get("title"), e.get("artist")) for e in st["queue"]]
+    if names != m.get("_names"):
+        ents = []
+        for e, r in zip(st["queue"], _fed_match(st["queue"])):
+            base = {**r, "missing": False} if r else {"id": 0, **_meta_of(e), "missing": True}
+            ents.append({**base, "duration": e.get("duration") or 0, "entry": e["entry"],
+                         "added_by": e.get("added_by"), "added_by_id": e.get("added_by_id")})
+        m["queue"], m["_names"] = ents, names
+    host = _urlparse(m["remote"]["srv"]["url"]).netloc
+    mem = []
+    for x in st["members"]:
+        x = dict(x)
+        if isinstance(x.get("id"), int):                 # people on the host server
+            x["display_name"] = f'{x["display_name"]} ({host})'; x["id"] = f'{x["username"]}@{host}'
+        mem.append(x)
+    sig = (st["version"], st["idx"], st["playing"], round(st["pos"], 2), len(mem), sum(1 for x in mem if x.get("here")))
+    if sig != m.get("_sig"):
+        m.update(idx=st["idx"], playing=st["playing"], pos=st["pos"], updated=st["updated"] - st["server_now"] + _now(),
+                 allow_control=st["allow_control"], rmembers=mem, _sig=sig)
+        m["version"] += 1
+    m["_ok"] = _now()
+
+def _jam_join_remote(code: str, u: dict):
+    c, _, host = code.strip().partition("@")
+    row, _ = _fed_handle(f"x@{host}")
+    local = f"{c}@{host}".upper()
+    st = _fed_call(row, "/fed/jam/join", {"code": c.upper(), "user": u["username"]}, 6)
+    with _jam_lock:
+        other = _jam_mine(u["id"])
+        if other and other.get("id") != local:
+            if other["host"] == u["id"]:
+                other.update(ended=True, updated=_now())
+            else:
+                other["members"].pop(u["id"], None)
+            other["version"] += 1
+        m = _jams.get(local)
+        if not m or m.get("ended"):
+            m = {"id": local, "host": f"host@{host}", "allow_control": True, "members": {}, "queue": [], "idx": 0,
+                 "playing": False, "pos": 0.0, "updated": _now(), "version": 1, "created": _now(), "rmembers": [],
+                 "remote": {"srv": dict(row), "code": c.upper()}}
+            _jams[local] = m
+        m["members"][u["id"]] = {"seen": _now()}
+        _jam_mirror_apply(m, st)
+        _jam_mirror_start()
+        return _jam_state(m, u["id"])
+
+def _jam_fwd(m: dict, u: dict, op: str, body: dict):
+    body = dict(body)
+    ids = [int(i) for i in (body.pop("track_ids", None) or []) if str(i).isdigit()][:300]
+    if ids:
+        rows = _jam_track_rows(ids)
+        body["songs"] = [_meta_of(rows[i]) for i in ids if i in rows]
+    st = _fed_call(m["remote"]["srv"], "/fed/jam/act", {"code": m["remote"]["code"], "user": u["username"], "op": op, "body": body}, 6)
+    with _jam_lock:
+        _jam_mirror_apply(m, st)
+        return _jam_state(m, u["id"])
+
+_jam_mirror_thread = None
+def _jam_mirror_start():
+    global _jam_mirror_thread
+    if _jam_mirror_thread and _jam_mirror_thread.is_alive():
+        return
+    def loop():
+        while True:
+            mirrors = [m for m in list(_jams.values()) if m.get("remote") and not m.get("ended")]
+            if not mirrors:
+                return
+            for m in mirrors:
+                db = get_db()
+                here = [r[0] for uid, x in list(m["members"].items()) if _now() - x["seen"] < 25
+                        for r in db.execute("SELECT username FROM users WHERE id=?", (uid,))]
+                db.close()
+                try:
+                    st = _fed_call(m["remote"]["srv"], "/fed/jam/state", {"code": m["remote"]["code"], "here": here}, 4)
+                    with _jam_lock:
+                        _jam_mirror_apply(m, st)
+                except HTTPException as e:
+                    with _jam_lock:
+                        if e.status_code == 502 and "ended" in str(e.detail) or _now() - m.get("_ok", _now()) > 45:
+                            m.update(ended=True, updated=_now()); m["version"] += 1
+            sleep(1.0)
+    _jam_mirror_thread = threading.Thread(target=loop, daemon=True, name="jam-mirror")
+    _jam_mirror_thread.start()
+
+# Playlists sent to someone on a linked server: only the song list travels; their server matches it to its own library
+def init_fed_pl_db():
+    db = get_db()
+    db.executescript("""CREATE TABLE IF NOT EXISTS fed_playlists (
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, sender TEXT NOT NULL, name TEXT NOT NULL,
+        description TEXT DEFAULT '', songs TEXT NOT NULL, created REAL)""")
+    db.commit(); db.close()
+
+init_fed_pl_db()
+
+@api.post("/fed/playlist")
+async def fed_playlist_in(req: Request):
+    row, b = await _fed_verify(req)
+    frm, to = str(b.get("from") or "")[:40], str(b.get("to") or "")
+    db = get_db()
+    u = db.execute("SELECT id FROM users WHERE username=?", (to,)).fetchone()
+    ok = u and db.execute("SELECT 1 FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=? AND status='ok'",
+                          (u["id"], row["id"], frm)).fetchone()
+    if not ok:
+        db.close(); raise HTTPException(403, "You can only send playlists to friends")
+    songs = [{k: (str(x.get(k) or "")[:200] if k != "duration" else float(x.get(k) or 0)) for k in _META}
+             for x in (b.get("songs") or [])[:2000] if isinstance(x, dict)]
+    name = str(b.get("name") or "Playlist").strip()[:100] or "Playlist"
+    db.execute("INSERT INTO fed_playlists(user_id,sender,name,description,songs,created) VALUES(?,?,?,?,?,?)",
+               (u["id"], f"{frm}@{_urlparse(row['url']).netloc}", name, str(b.get("description") or "")[:300], json.dumps(songs), _now()))
+    db.commit(); db.close()
+    try:
+        handle = f"{frm}@{_urlparse(row['url']).netloc}"
+        notify(u["id"], "friends", f"@{handle} sent you a playlist: {name}", f"@{handle} sent you “{name}”",
+               f"<b>@{_esc(handle)}</b> sent you the playlist <b>{_esc(name)}</b> ({len(songs)} songs).",
+               f"@{handle} sent you the playlist {name}.", ("Open it", "/?view=friends"))
+    except Exception:
+        pass
+    return {"ok": True}
+
+@api.post("/api/me/fed-share")
+async def api_fed_share(req: Request):
+    me = _me_user(req)
+    b = await req.json()
+    row, user = _fed_handle(b.get("handle", ""))
+    db = get_db()
+    p = db.execute("SELECT * FROM user_playlists WHERE id=? AND user_id=?", (int(b.get("playlist_id") or 0), me["id"])).fetchone()
+    if not p:
+        db.close(); raise HTTPException(404, "That playlist isn't yours")
+    songs = [{k: r[k] for k in _META} for r in db.execute(
+        "SELECT t.title,t.artist,t.album,t.duration FROM user_playlist_tracks x JOIN tracks t ON t.id=x.track_id WHERE x.playlist_id=? ORDER BY x.pos", (p["id"],))]
+    db.close()
+    await run_in_threadpool(_fed_call, row, "/fed/playlist", {"from": me["username"], "to": user, "name": p["name"],
+                            "description": p["description"] or "", "songs": songs}, 10, _link_base(req))
+    return {"ok": True, "songs": len(songs)}
+
+def _fed_pl_out(r) -> dict:
+    songs = json.loads(r["songs"])
+    found = _fed_match(songs)
+    return {"id": r["id"], "sender": r["sender"], "name": r["name"], "description": r["description"],
+            "tracks": [t for t in found if t], "missing": [s for s, t in zip(songs, found) if not t], "total": len(songs)}
+
+@api.get("/api/me/fed-playlists")
+def api_fed_playlists(req: Request):
+    me = _me_user(req)
+    db = get_db()
+    rows = db.execute("SELECT * FROM fed_playlists WHERE user_id=? ORDER BY created DESC", (me["id"],)).fetchall()
+    db.close()
+    return [_fed_pl_out(r) for r in rows]
+
+@api.post("/api/me/fed-playlists/{fid}/save")
+def api_fed_playlist_save(fid: int, req: Request):
+    me = _me_user(req)
+    db = get_db()
+    r = db.execute("SELECT * FROM fed_playlists WHERE id=? AND user_id=?", (fid, me["id"])).fetchone()
+    if not r:
+        db.close(); raise HTTPException(404, "Not found")
+    out = _fed_pl_out(r)
+    cur = db.execute("INSERT INTO user_playlists(user_id,name,description,shared,created,updated) VALUES(?,?,?,?,?,?)",
+                     (me["id"], r["name"][:100], f"From @{r['sender']}", 0, _now(), _now()))
+    for n, t in enumerate(out["tracks"]):
+        db.execute("INSERT INTO user_playlist_tracks(playlist_id,track_id,pos,added) VALUES(?,?,?,?)", (cur.lastrowid, t["id"], n, _now()))
+    db.execute("DELETE FROM fed_playlists WHERE id=?", (fid,))
+    db.commit(); db.close()
+    return {"id": cur.lastrowid}
+
+@api.delete("/api/me/fed-playlists/{fid}")
+def api_fed_playlist_drop(fid: int, req: Request):
+    me = _me_user(req)
+    db = get_db()
+    db.execute("DELETE FROM fed_playlists WHERE id=? AND user_id=?", (fid, me["id"]))
+    db.commit(); db.close()
+    return {"ok": True}
+
+# Radio: linked servers' live stations that are reachable from the internet (listeners connect to their Icecast)
+_fed_radio: dict = {}                    # id -> station, refreshed when the radio list is loaded
+
+@api.post("/fed/radio")
+async def fed_radio_in(req: Request):
+    await _fed_verify(req)
+    return {"stations": [{"id": s["sid"], "name": s["name"], "url": s["url"], "tagline": s.get("tagline", ""),
+                          "now": s.get("now"), "state": s.get("state")}
+                         for s in _live_stations() if not s.get("relay")]}
+
+def _fed_radio_refresh() -> list:
+    db = get_db()
+    rows = [dict(r) for r in db.execute("SELECT * FROM fed_servers WHERE status='linked'")]
+    db.close()
+    out = []
+    def one(r):
+        try:
+            return r, _fed_call(r, "/fed/radio", {}, 4).get("stations", [])
+        except HTTPException:
+            return r, []
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex:
+        for r, sts in ex.map(one, rows):
+            for s in sts[:20]:
+                url = _clean_url(s.get("url"))
+                if not url:
+                    continue
+                st = {"id": f"fed-{r['id']}-{str(s.get('id'))[:20]}", "name": str(s.get("name") or "Station")[:80], "url": url,
+                      "logo": "", "genre": f"From {r['name'] or _urlparse(r['url']).netloc}", "fed": True,
+                      "server": r["name"] or _urlparse(r["url"]).netloc}
+                _fed_radio[st["id"]] = st
+                out.append(st)
+    return out
+
+# ── Fediverse (ActivityPub): people can follow a leon.music profile from Mastodon ─────────────────────────────
+# Opt-in per person (Settings → Profile). Followers see posts like shared playlists and Rewind; no audio is shared.
+# Needs the server's public address (https) set in Admin → Email.
+from cryptography.hazmat.primitives import hashes as _ap_hashes, serialization as _ap_ser
+from cryptography.hazmat.primitives.asymmetric import rsa as _ap_rsa, padding as _ap_pad
+import base64 as _ap_b64, email.utils as _ap_eut
+_AP_CT = "application/activity+json"
+_AP_KEY_PATH = DB_PATH.parent / "activitypub-key.pem"
+_ap_key_obj = None
+
+def _ap_key():
+    global _ap_key_obj
+    if _ap_key_obj is None:
+        if _AP_KEY_PATH.exists():
+            _ap_key_obj = _ap_ser.load_pem_private_key(_AP_KEY_PATH.read_bytes(), None)
+        else:
+            _ap_key_obj = _ap_rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            _AP_KEY_PATH.write_bytes(_ap_key_obj.private_bytes(_ap_ser.Encoding.PEM, _ap_ser.PrivateFormat.PKCS8, _ap_ser.NoEncryption()))
+    return _ap_key_obj
+
+def init_ap_db():
+    db = get_db()
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS ap_followers (user_id INTEGER NOT NULL, actor TEXT NOT NULL, inbox TEXT NOT NULL, created REAL,
+                                                 PRIMARY KEY (user_id, actor));
+        CREATE TABLE IF NOT EXISTS ap_posts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, content TEXT NOT NULL, created REAL);
+    """)
+    db.commit(); db.close()
+
+init_ap_db()
+
+def _ap_base() -> str:
+    return _link_base().rstrip("/")
+
+def _ap_actor_url(username: str) -> str:
+    return f"{_ap_base()}/ap/u/{username}"
+
+def _ap_user(username: str):
+    db = get_db()
+    r = db.execute("SELECT * FROM users WHERE username=? AND fediverse=1", (username,)).fetchone()
+    db.close()
+    if not r:
+        raise HTTPException(404, "Not found")
+    return r
+
+def _ap_json(obj, status=200):
+    return Response(json.dumps(obj), status_code=status, media_type=_AP_CT)
+
+@api.get("/.well-known/webfinger")
+def ap_webfinger(resource: str = ""):
+    m = re.match(r"^acct:@?([^@]+)@(.+)$", resource.strip())
+    if not m or m.group(2).lower() != _urlparse(_ap_base()).netloc.lower():
+        raise HTTPException(404, "Not found")
+    r = _ap_user(m.group(1))
+    return Response(json.dumps({"subject": f"acct:{r['username']}@{_urlparse(_ap_base()).netloc}",
+                                "links": [{"rel": "self", "type": _AP_CT, "href": _ap_actor_url(r["username"])},
+                                          {"rel": "http://webfinger.net/rel/profile-page", "type": "text/html",
+                                           "href": f"{_ap_base()}/#/user/{r['username']}"}]}),
+                    media_type="application/jrd+json")
+
+@api.get("/ap/u/{username}")
+def ap_actor(username: str, req: Request):
+    r = _ap_user(username)
+    if "html" in req.headers.get("accept", "") and "json" not in req.headers.get("accept", ""):
+        return RedirectResponse(f"/#/user/{r['username']}")
+    a = _ap_actor_url(r["username"])
+    pub = _ap_key().public_key().public_bytes(_ap_ser.Encoding.PEM, _ap_ser.PublicFormat.SubjectPublicKeyInfo).decode()
+    return _ap_json({
+        "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+        "id": a, "type": "Person", "preferredUsername": r["username"], "name": r["display_name"] or r["username"],
+        "summary": _esc(r["bio"] or f"Listening on {state.get('name') or 'leon.music'}"),
+        "inbox": a + "/inbox", "outbox": a + "/outbox", "followers": a + "/followers",
+        "url": f"{_ap_base()}/#/user/{r['username']}", "manuallyApprovesFollowers": False, "discoverable": False,
+        "icon": {"type": "Image", "mediaType": "image/jpeg", "url": f"{_ap_base()}/ap/u/{r['username']}/avatar.jpg"} if r["avatar"] else None,
+        "publicKey": {"id": a + "#main-key", "owner": a, "publicKeyPem": pub}})
+
+@api.get("/ap/u/{username}/avatar.jpg")
+def ap_avatar(username: str):
+    r = _ap_user(username)
+    if not (r["avatar"] or "").startswith("data:image/jpeg;base64,"):
+        raise HTTPException(404, "No photo")
+    return Response(_ap_b64.b64decode(r["avatar"].split(",", 1)[1]), media_type="image/jpeg")
+
+def _ap_note(r, post) -> dict:
+    a = _ap_actor_url(r["username"])
+    return {"id": f"{a}/posts/{post['id']}", "type": "Note", "attributedTo": a, "content": post["content"],
+            "published": _dt.datetime.fromtimestamp(post["created"], _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "to": ["https://www.w3.org/ns/activitystreams#Public"], "cc": [a + "/followers"],
+            "url": f"{_ap_base()}/#/user/{r['username']}"}
+
+def _ap_create(r, post) -> dict:
+    n = _ap_note(r, post)
+    return {"@context": "https://www.w3.org/ns/activitystreams", "id": n["id"] + "/activity", "type": "Create",
+            "actor": n["attributedTo"], "published": n["published"], "to": n["to"], "cc": n["cc"], "object": n}
+
+@api.get("/ap/u/{username}/outbox")
+def ap_outbox(username: str):
+    r = _ap_user(username)
+    db = get_db()
+    posts = db.execute("SELECT * FROM ap_posts WHERE user_id=? ORDER BY created DESC LIMIT 20", (r["id"],)).fetchall()
+    total = db.execute("SELECT COUNT(*) FROM ap_posts WHERE user_id=?", (r["id"],)).fetchone()[0]
+    db.close()
+    return _ap_json({"@context": "https://www.w3.org/ns/activitystreams", "id": _ap_actor_url(r["username"]) + "/outbox",
+                     "type": "OrderedCollection", "totalItems": total, "orderedItems": [_ap_create(r, p) for p in posts]})
+
+@api.get("/ap/u/{username}/posts/{pid}")
+def ap_post(username: str, pid: int):
+    r = _ap_user(username)
+    db = get_db()
+    p = db.execute("SELECT * FROM ap_posts WHERE id=? AND user_id=?", (pid, r["id"])).fetchone()
+    db.close()
+    if not p:
+        raise HTTPException(404, "Not found")
+    return _ap_json({"@context": "https://www.w3.org/ns/activitystreams", **_ap_note(r, p)})
+
+@api.get("/ap/u/{username}/followers")
+def ap_followers(username: str):
+    r = _ap_user(username)
+    db = get_db()
+    n = db.execute("SELECT COUNT(*) FROM ap_followers WHERE user_id=?", (r["id"],)).fetchone()[0]
+    db.close()
+    return _ap_json({"@context": "https://www.w3.org/ns/activitystreams", "id": _ap_actor_url(r["username"]) + "/followers",
+                     "type": "OrderedCollection", "totalItems": n})
+
+def _ap_sign_headers(method: str, url: str, key_id: str, body: bytes = b"") -> dict:
+    u = _urlparse(url)
+    path = u.path + (f"?{u.query}" if u.query else "")
+    date = _ap_eut.formatdate(usegmt=True)
+    h = {"host": u.netloc, "date": date}
+    names = ["(request-target)", "host", "date"]
+    if method == "post":
+        h["digest"] = "SHA-256=" + _ap_b64.b64encode(_hashlib.sha256(body).digest()).decode()
+        names.append("digest")
+    text = "\n".join(f"(request-target): {method} {path}" if n == "(request-target)" else f"{n}: {h[n]}" for n in names)
+    sig = _ap_b64.b64encode(_ap_key().sign(text.encode(), _ap_pad.PKCS1v15(), _ap_hashes.SHA256())).decode()
+    h["signature"] = f'keyId="{key_id}",algorithm="rsa-sha256",headers="{" ".join(names)}",signature="{sig}"'
+    return {k.title(): v for k, v in h.items()}
+
+def _ap_safe_url(url: str) -> bool:
+    """Only fetch public https addresses (never this machine or the local network)."""
+    try:
+        u = _urlparse(url)
+        if u.scheme != "https" or not u.hostname:
+            return False
+        import ipaddress
+        for info in socket.getaddrinfo(u.hostname, 443):
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        return True
+    except Exception:
+        return False
+
+def _ap_fetch(url: str, key_id: str) -> dict:
+    if not _ap_safe_url(url):
+        raise ValueError("unsafe url")
+    hdr = {"Accept": _AP_CT, "User-Agent": f"leon.music/{APP_VERSION}", **_ap_sign_headers("get", url, key_id)}
+    with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=8) as r:
+        return json.loads(r.read(1_000_000))
+
+def _ap_deliver(inbox: str, key_id: str, activity: dict):
+    if not _ap_safe_url(inbox):
+        return
+    body = json.dumps(activity).encode()
+    hdr = {"Content-Type": _AP_CT, "User-Agent": f"leon.music/{APP_VERSION}", **_ap_sign_headers("post", inbox, key_id, body)}
+    try:
+        urllib.request.urlopen(urllib.request.Request(inbox, data=body, headers=hdr, method="POST"), timeout=10).read(1000)
+    except Exception as e:
+        print(f"fediverse delivery to {_urlparse(inbox).netloc} failed: {e}", flush=True)
+
+def _ap_verify(req: Request, raw: bytes, key_id_owner_check: str) -> dict:
+    """Check the HTTP signature on an incoming activity; returns the sender's actor document."""
+    sh = req.headers.get("signature", "")
+    parts = dict(re.findall(r'(\w+)="([^"]*)"', sh))
+    if not parts.get("keyId") or not parts.get("signature"):
+        raise HTTPException(401, "Unsigned")
+    if "digest" in parts.get("headers", ""):
+        want = "SHA-256=" + _ap_b64.b64encode(_hashlib.sha256(raw).digest()).decode()
+        if req.headers.get("digest") != want:
+            raise HTTPException(401, "Bad digest")
+    else:
+        raise HTTPException(401, "Digest must be signed")
+    try:
+        dt = _ap_eut.parsedate_to_datetime(req.headers.get("date", ""))
+        if abs(_now() - dt.timestamp()) > 600:
+            raise HTTPException(401, "Too old")
+    except (TypeError, ValueError):
+        raise HTTPException(401, "Bad date")
+    lines = []
+    for n in parts.get("headers", "date").split():
+        if n == "(request-target)":
+            lines.append(f"(request-target): {req.method.lower()} {req.url.path}")
+        else:
+            lines.append(f"{n}: {req.headers.get(n, '')}")
+    try:
+        actor = _ap_fetch(parts["keyId"].split("#")[0], key_id_owner_check)
+        pem = (actor.get("publicKey") or {}).get("publicKeyPem", "")
+        _ap_ser.load_pem_public_key(pem.encode()).verify(_ap_b64.b64decode(parts["signature"]), "\n".join(lines).encode(),
+                                                          _ap_pad.PKCS1v15(), _ap_hashes.SHA256())
+    except Exception:
+        raise HTTPException(401, "Signature didn't check out")
+    return actor
+
+@api.post("/ap/u/{username}/inbox")
+async def ap_inbox(username: str, req: Request):
+    r = _ap_user(username)
+    raw = await req.body()
+    if len(raw) > 200_000:
+        raise HTTPException(413, "Too big")
+    key_id = _ap_actor_url(r["username"]) + "#main-key"
+    actor = await run_in_threadpool(_ap_verify, req, raw, key_id)
+    try:
+        act = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "Bad JSON")
+    if act.get("actor") != actor.get("id"):
+        raise HTTPException(401, "Actor doesn't match the signature")
+    kind = act.get("type")
+    obj = act.get("object")
+    db = get_db()
+    if kind == "Follow":
+        inbox = (actor.get("endpoints") or {}).get("sharedInbox") or actor.get("inbox") or ""
+        db.execute("INSERT OR REPLACE INTO ap_followers VALUES(?,?,?,?)", (r["id"], actor["id"], inbox, _now()))
+        db.commit()
+        accept = {"@context": "https://www.w3.org/ns/activitystreams", "id": f"{_ap_actor_url(r['username'])}#accept-{secrets.token_hex(6)}",
+                  "type": "Accept", "actor": _ap_actor_url(r["username"]), "object": act}
+        threading.Thread(target=_ap_deliver, args=(actor.get("inbox"), key_id, accept), daemon=True).start()
+    elif kind == "Undo" and isinstance(obj, dict) and obj.get("type") == "Follow":
+        db.execute("DELETE FROM ap_followers WHERE user_id=? AND actor=?", (r["id"], actor["id"]))
+        db.commit()
+    db.close()
+    return Response(status_code=202)
+
+def ap_publish(uid: int, html_text: str):
+    """Post a note to this person's fediverse followers (if they turned it on)."""
+    db = get_db()
+    r = db.execute("SELECT * FROM users WHERE id=? AND fediverse=1", (uid,)).fetchone()
+    if not r:
+        db.close(); return None
+    cur = db.execute("INSERT INTO ap_posts(user_id,content,created) VALUES(?,?,?)", (uid, html_text, _now()))
+    post = db.execute("SELECT * FROM ap_posts WHERE id=?", (cur.lastrowid,)).fetchone()
+    inboxes = {x[0] for x in db.execute("SELECT inbox FROM ap_followers WHERE user_id=?", (uid,))}
+    db.commit(); db.close()
+    act = {"@context": "https://www.w3.org/ns/activitystreams", **_ap_create(r, post)}
+    key_id = _ap_actor_url(r["username"]) + "#main-key"
+    threading.Thread(target=lambda: [_ap_deliver(i, key_id, act) for i in inboxes], daemon=True).start()
+    return post["id"]
+
+def ap_playlist_shared(owner: int, pid: int):
+    db = get_db()
+    p = db.execute("SELECT name FROM user_playlists WHERE id=?", (pid,)).fetchone()
+    n = db.execute("SELECT COUNT(*) FROM user_playlist_tracks WHERE playlist_id=?", (pid,)).fetchone()[0]
+    db.close()
+    if p:
+        ap_publish(owner, f"<p>Shared a playlist: <b>{_esc(p['name'])}</b> ({n} songs) 🎧</p>")
+
+@api.post("/api/me/fediverse/post")
+async def api_ap_post(req: Request):
+    """Post something like your Rewind summary to your followers."""
+    me = _me_user(req)
+    b = await req.json()
+    text = re.sub(r"\s+", " ", str(b.get("text") or "")).strip()[:480]
+    if not text:
+        raise HTTPException(400, "Nothing to post")
+    pid = ap_publish(me["id"], "<p>" + _esc(text) + "</p>")
+    if not pid:
+        raise HTTPException(400, "Turn on Mastodon following in your profile settings first")
+    db = get_db()
+    n = db.execute("SELECT COUNT(*) FROM ap_followers WHERE user_id=?", (me["id"],)).fetchone()[0]
+    db.close()
+    return {"ok": True, "followers": n}
 
 # ── Appearance: themes and custom CSS ─────────────────────────────────────────
 THEME_IDS = ('', 'dark', 'light', 'midnight', 'sunset', 'forest', 'ocean', 'royal', 'neon', 'contrast', 'rose', 'paper', 'sky')

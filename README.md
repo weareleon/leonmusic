@@ -17,6 +17,15 @@ A self-hosted music player that lives in your system tray. Point it at a folder 
 - **Light and dark themes**, responsive layout, mobile friendly.
 - Just two files: `leon_music.py` (server and tray app) and `frontend.html` (the player UI).
 
+## What's new in 2.9
+- **Federation**: link your server with friends' leon.music servers (both admins approve; requests are signed). Add friends as **user@server**, see what they're playing, **Jam across servers** (each server plays its own copy of each song), **send playlists** (matched to the other library by title and artist), and hear linked servers' live **radio**. Only metadata travels between servers, never music files.
+- **Mastodon**: people can opt in to be followable from Mastodon and other fediverse apps. Followers see shared playlists and Rewind posts.
+- **Chat links**: add your Discord, Telegram, X, Instagram, WhatsApp, Signal, Mastodon or another link to your profile. Only friends see them.
+- Website: a December Rewind look, plus federation docs.
+
+## What's new in 2.8
+- **End of Year Rewind story**: a full-screen, Wrapped-style story of your year with animations, a two-song soundtrack that loads first, and sharing (your device's share menu, or save as an image).
+
 ## What's new in 2.7.2
 
 - **Windows installer**: download `leon.music-setup.exe` from the release and run it. A custom leon.music installer (no admin rights, Start menu shortcut, optional start with Windows) that also updates and uninstalls. Build it yourself with `python installer/build.py`.
