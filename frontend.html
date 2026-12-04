@@ -615,6 +615,12 @@ button.ap-h{cursor:pointer}button.ap-h:hover{color:var(--accent)}.ap-h .chev{fon
 .ws-load b{font-size:6.4cqw;font-weight:900;letter-spacing:-.02em}
 .ws-load small{font-size:3.6cqw;font-weight:700;opacity:.75}
 .ws-load button{position:absolute;top:4cqw;right:4cqw;background:rgba(0,0,0,.25);border:none;color:#fff;width:34px;height:34px;border-radius:50%;cursor:pointer}
+.pw-soc{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pw-soc label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--fg2)}
+@media(max-width:600px){.pw-soc{grid-template-columns:1fr}}
+.pf-soc{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:26px}
+.pf-soc-b{display:flex;align-items:center;gap:10px;padding:9px 16px 9px 10px;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);color:inherit;text-decoration:none;cursor:pointer;font:inherit;text-align:left}
+.pf-soc-b:hover{background:rgba(255,255,255,.13)}.pf-soc-b i{font-style:normal;font-size:20px;width:30px;text-align:center}
+.pf-soc-b span{display:flex;flex-direction:column;font-weight:700;font-size:13.5px}.pf-soc-b small{font-size:11px;font-weight:600;color:var(--fg2)}
 .view{display:none}.view.active{display:block}
 
 /* Featured */
@@ -5104,6 +5110,11 @@ async function rwStory(year){
     const msg=sheet.querySelector('.msg');
     sheet.querySelector('[data-x="close"]').onclick=shut;
     sheet.querySelector('[data-x="save"]').onclick=()=>{const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();msg.textContent='Saved to your downloads ✓';};
+    try{const pf=await api('/api/me/profile');if(pf.fediverse&&sheet){const fb=document.createElement('button');fb.className='ws-btn sec';fb.textContent='🐘 Post to followers';
+      fb.onclick=async()=>{const r=await fetch('/api/me/fediverse/post',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text:`My ${year} in music: ${fmtN(y.minutes)} minutes. Top artist: ${A[0]?A[0].name:'—'}. Top song: ${S[0]?S[0].title+' by '+S[0].artist:'—'}. #Rewind${year}`})});
+        const j=await r.json().catch(()=>({}));msg.textContent=r.ok?`Posted to ${j.followers} follower${j.followers===1?'':'s'} ✓`:(j.detail||'Could not post');};
+      sheet.querySelector('.ws-btns').insertBefore(fb,sheet.querySelector('[data-x="close"]'));}}catch(_){}
     const sb=sheet.querySelector('[data-x="share"]');
     if(sb)sb.onclick=async()=>{try{await navigator.share({files:[file],title:`My Rewind ${year}`,text:`My ${year} in music on ${document.getElementById('libName').textContent||'leon.music'}`});msg.textContent='Shared ✓';}
       catch(e){if(e&&e.name!=='AbortError')msg.textContent="Couldn't open sharing on this device. Save the image instead.";}};
@@ -5437,6 +5448,30 @@ renderUserChip=function(){
   box.onclick=e=>{if(!e.target.closest('.uc-out'))openProfile(_myProfile.username);};
 };
 
+// ── Chat links (Discord, Telegram, X, …) ──
+const SOC=[['discord','Discord','username'],['telegram','Telegram','@username'],['x','X / Twitter','@handle'],['instagram','Instagram','@handle'],
+  ['whatsapp','WhatsApp','phone number with country code'],['signal','Signal','username.01'],['mastodon','Mastodon','@you@mastodon.social'],['link','Other','https://…']];
+const SOC_ICON={discord:'💬',telegram:'✈️',x:'𝕏',instagram:'📷',whatsapp:'🟢',signal:'🔵',mastodon:'🐘',link:'🔗'};
+function socUrl(k,v){
+  if(k==='telegram')return 'https://t.me/'+encodeURIComponent(v);
+  if(k==='x')return 'https://x.com/'+encodeURIComponent(v);
+  if(k==='instagram')return 'https://instagram.com/'+encodeURIComponent(v);
+  if(k==='whatsapp')return 'https://wa.me/'+v.replace(/[^0-9]/g,'');
+  if(k==='signal')return 'https://signal.me/#eu/'+encodeURIComponent(v);
+  if(k==='mastodon'){const m=/^@?([^@]+)@(.+)$/.exec(v);return m?`https://${m[2]}/@${encodeURIComponent(m[1])}`:null;}
+  if(k==='link')return /^https?:\/\//.test(v)?v:null;
+  return null;                                               // Discord has no profile links by username: copy it instead
+}
+function socButtons(soc){
+  const wrap=document.createElement('div');wrap.className='pf-soc';
+  SOC.forEach(([k,l])=>{const v=(soc||{})[k];if(!v)return;const url=socUrl(k,v);
+    const b=document.createElement(url?'a':'button');b.className='pf-soc-b';
+    b.innerHTML=`<i>${SOC_ICON[k]}</i><span><small>${l}</small>${esc(k==='link'?v.replace(/^https?:\/\//,''):(k==='discord'?v:'@'+v.replace(/^@/,'')))}</span>`;
+    if(url){b.href=url;b.target='_blank';b.rel='noopener noreferrer';}
+    else b.onclick=async()=>{try{await navigator.clipboard.writeText(v);toast(`Copied ${l} name. Add them in ${l}`);}catch(_){prompt(`${l} name:`,v);}};
+    wrap.appendChild(b);});
+  return wrap.children.length?wrap:null;
+}
 // ── Setup wizard ──
 function openProfileWizard(){
   if(!_myProfile)return;
@@ -5464,13 +5499,16 @@ function pwRender(){
         <div class="wz-f"><label for="pwUser">Username</label><input class="wz-in" id="pwUser" maxlength="32" value="${esc(d.username)}">
           <span class="hint">Friends find you with this. It's also what you log in with.</span></div>
         <div class="wz-f"><label for="pwBio">Bio</label><textarea class="wz-in" id="pwBio" maxlength="200" rows="3" placeholder="Music I can't stop playing…">${esc(d.bio)}</textarea></div>
+        <div class="wz-f"><label>Chat with me on</label><span class="hint" style="margin:0 0 8px">Only your friends see these. Leave empty to hide.</span>
+          <div class="pw-soc">${SOC.map(([k,l,ph])=>`<label><span>${l}</span><input class="wz-in" data-soc="${k}" maxlength="120" placeholder="${ph}" value="${esc((d.socials||{})[k]||'')}"></label>`).join('')}</div></div>
       </div></div>`;
     inner.querySelector('#pwAv').appendChild(avatarEl(d,'av'));
     const pick=()=>{const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>{const f=i.files[0];if(!f)return;const img=new Image();
       img.onload=()=>{const c=document.createElement('canvas');c.width=c.height=256;const k=Math.min(img.width,img.height);
         c.getContext('2d').drawImage(img,(img.width-k)/2,(img.height-k)/2,k,k,0,0,256,256);d.avatar=c.toDataURL('image/jpeg',.85);URL.revokeObjectURL(img.src);read();pwRender();};
       img.src=URL.createObjectURL(f);};i.click();};
-    const read=()=>{d.display_name=inner.querySelector('#pwName').value;d.username=inner.querySelector('#pwUser').value.trim();d.bio=inner.querySelector('#pwBio').value;};
+    const read=()=>{d.display_name=inner.querySelector('#pwName').value;d.username=inner.querySelector('#pwUser').value.trim();d.bio=inner.querySelector('#pwBio').value;
+      d.socials={};inner.querySelectorAll('[data-soc]').forEach(i=>{if(i.value.trim())d.socials[i.dataset.soc]=i.value.trim();});};
     inner.querySelector('#pwPick').onclick=pick;inner.querySelector('#pwAv').onclick=pick;
     const rm=inner.querySelector('#pwRm');if(rm)rm.onclick=()=>{read();d.avatar='';pwRender();};
     foot('Continue →',()=>{read();if(!/^[A-Za-z0-9_.\-]{2,32}$/.test(d.username)){PW.err='Username: 2–32 letters, numbers, dots, dashes or underscores.';return pwRender();}
@@ -5485,12 +5523,14 @@ function pwRender(){
   }else if(s===2){
     inner.innerHTML=`<div class="wz-h">Your listening</div><div class="wz-sub">Choose who can see what you're playing now, what you played recently and your top artists. Friends who can see it also get your songs in their <b>Friends Mix</b>.</div>
       <div class="pw-list">${Object.entries(VIS_LABEL).map(([k,l])=>`<label class="pw-row"><input type="radio" name="pwVis" value="${k}"${d.activity_vis===k?' checked':''}><span>${l}</span></label>`).join('')}</div>
-      <label class="wz-chk" style="margin-top:18px"><input type="checkbox" id="pwTop"${d.show_top?' checked':''}> Show my top artists and songs this month</label>`;
-    foot('Save profile',async()=>{d.activity_vis=inner.querySelector('[name=pwVis]:checked').value;d.show_top=inner.querySelector('#pwTop').checked;
+      <label class="wz-chk" style="margin-top:18px"><input type="checkbox" id="pwTop"${d.show_top?' checked':''}> Show my top artists and songs this month</label>
+      <label class="wz-chk" style="margin-top:10px"><input type="checkbox" id="pwFedi"${d.fediverse?' checked':''}> Let people follow me from Mastodon as <b>${esc(d.fedi_handle||'')}</b></label>
+      <div class="settings-desc" style="margin:4px 0 0 26px">Followers see playlists you share and posts like your Rewind. Never your listening history or music.</div>`;
+    foot('Save profile',async()=>{d.activity_vis=inner.querySelector('[name=pwVis]:checked').value;d.show_top=inner.querySelector('#pwTop').checked;d.fediverse=inner.querySelector('#pwFedi').checked;
       const btn=document.getElementById('pwNext');btn.disabled=true;btn.textContent='Saving…';
       const r=await fetch('/api/me/profile',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         display_name:d.display_name,username:d.username,bio:d.bio,avatar:d.avatar,activity_vis:d.activity_vis,show_top:d.show_top,
-        likes_public:d.likes_public,public_playlists:d.public_playlists,profile_done:true})});
+        likes_public:d.likes_public,public_playlists:d.public_playlists,fediverse:d.fediverse,socials:d.socials||{},profile_done:true})});
       const res=await r.json();
       if(!r.ok){PW.err=res.detail||'Could not save';PW.step=res.detail&&/sername/.test(res.detail)?0:2;return pwRender();}
       _myProfile=res;ME.username=res.username;renderUserChip();loadUserPlaylists();PW.step=3;pwRender();});
@@ -5539,6 +5579,7 @@ async function openProfile(username){
   else btns.appendChild(friendButton(p));
   if(p.now){b.querySelector('.pf-now-art').appendChild(artEl(p.now.cover_id,p.now.id%8,56));b.querySelector('#pfNowPlay').onclick=()=>playQueue([p.now],0);}
   const secs=b.querySelector('#pfSecs');
+  const sb=socButtons(p.socials);if(sb){nwSection(secs,self?'Chat with me (friends see this)':`Chat with ${p.display_name}`);secs.appendChild(sb);}
   if(p.activity_hidden){secs.insertAdjacentHTML('beforeend',`<div class="pf-locked">🔒 ${esc(p.display_name)} keeps their listening private${p.relation==='friends'?'':'. If you become friends, they may share it with you'}.</div>`);}
   if(p.top_artists.length){
     nwSection(secs,'Top artists this month');const r=nwRow(secs,'nw-shelf artists');
@@ -5615,8 +5656,42 @@ async function fedFriendsSection(L){
     el.insertAdjacentHTML('beforeend',`<div class="fr-info"><b>${esc(u.display_name)}</b><span>@${esc(u.handle)}${u.offline?' · offline':''}</span>${u.now?`<em>▶ ${esc(u.now.title)} · ${esc(u.now.artist||'')}</em>`:''}</div>`);
     btns.forEach(b=>el.appendChild(b));box.appendChild(el);};
   d.incoming.forEach(u=>row(u,btn('Accept',()=>call('POST',u.handle)),btn('Decline',()=>call('DELETE',u.handle),1)));
-  d.friends.sort((a,b)=>!!b.now-!!a.now).forEach(u=>row(u,btn('Remove',()=>call('DELETE',u.handle),1)));
+  d.friends.sort((a,b)=>!!b.now-!!a.now).forEach(u=>row(u,...(u.jam?[btn('Join Jam',()=>jamJoin(u.jam+'@'+u.handle.split('@')[1]))]:[]),
+    ...(u.socials&&Object.keys(u.socials).length?[btn('Chat',e=>fedChat(u),1)]:[]),
+    btn('Send playlist',()=>fedSendPlaylist(u.handle),1),btn('Remove',()=>call('DELETE',u.handle),1)));
   d.outgoing.forEach(u=>row(u,btn('Cancel request',()=>call('DELETE',u.handle),1)));
+  let pls=[];try{pls=await api('/api/me/fed-playlists');}catch(_){}
+  if(pls.length){nwSection(box,'Playlists from other servers');
+    pls.forEach(p=>{const el=document.createElement('div');el.className='fr-row';
+      el.insertAdjacentHTML('beforeend',`<div class="fr-info"><b>♫ ${esc(p.name)}</b><span>from @${esc(p.sender)} · ${p.tracks.length} of ${p.total} songs on this server</span>${p.missing.length?`<em style="color:var(--fg2)">Missing: ${esc(p.missing.slice(0,3).map(m=>m.title).join(', '))}${p.missing.length>3?'…':''}</em>`:''}</div>`);
+      if(p.tracks.length)el.appendChild(btn('▶ Play',()=>playQueue(p.tracks,0,p.name)));
+      el.appendChild(btn('Save',async()=>{const r=await fetch(`/api/me/fed-playlists/${p.id}/save`,{method:'POST'});if(r.ok){toast('Saved to your playlists');loadUserPlaylists();loadFriendsView();}},1));
+      el.appendChild(btn('Dismiss',async()=>{await fetch(`/api/me/fed-playlists/${p.id}`,{method:'DELETE'});loadFriendsView();},1));
+      box.appendChild(el);});}
+}
+function fedChat(u){
+  const ov=document.createElement('div');
+  ov.style.cssText='position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+  ov.innerHTML=`<div style="background:var(--bg2,#1c1c1e);border-radius:16px;padding:20px;width:min(420px,92vw)"><div style="font-weight:800;margin-bottom:12px">Chat with ${esc(u.display_name)}</div><div class="x"></div>
+    <button class="btn-shuffle" style="margin-top:12px" data-x>Close</button></div>`;
+  ov.querySelector('.x').appendChild(socButtons(u.socials));
+  ov.onclick=e=>{if(e.target===ov||e.target.closest('[data-x]'))ov.remove();};document.body.appendChild(ov);
+}
+async function fedSendPlaylist(handle){
+  let mine=[];try{mine=(await api('/api/me/profile')).playlists;}catch(_){}
+  if(!mine.length){toast('Make a playlist first');return;}
+  const ov=document.createElement('div');ov.className='fd-pick';
+  ov.style.cssText='position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+  ov.innerHTML=`<div style="background:var(--bg2,#1c1c1e);border-radius:16px;padding:20px;width:min(380px,92vw);max-height:70vh;overflow:auto">
+    <div style="font-weight:800;margin-bottom:4px">Send a playlist to @${esc(handle)}</div>
+    <div class="settings-desc" style="margin-bottom:12px">Only the song list is sent. Their server plays its own copies.</div>
+    ${mine.map(p=>`<button class="fr-row" data-id="${p.id}" style="width:100%;background:none;border:none;color:inherit;text-align:left;cursor:pointer">♫ ${esc(p.name)}</button>`).join('')}
+    <button class="btn-shuffle" style="margin-top:10px" data-x>Cancel</button></div>`;
+  ov.onclick=async e=>{const b=e.target.closest('[data-id]');if(e.target===ov||e.target.closest('[data-x]')){ov.remove();return;}
+    if(!b)return;ov.remove();
+    const r=await fetch('/api/me/fed-share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle,playlist_id:+b.dataset.id})});
+    const j=await r.json().catch(()=>({}));toast(r.ok?`Sent to @${handle}`:(j.detail||'Could not send'));};
+  document.body.appendChild(ov);
 }
 async function frSearch(q){
   const box=document.getElementById('frResults');if(!box)return;
@@ -6639,7 +6714,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&_uqOpen)toggleUQ(fa
 // ═══════════════════════════════════════════════
 //  JAM (listen together)
 // ═══════════════════════════════════════════════
-let _jam=null,_jamES=null,_jamOff=0,_jamFails=0;
+let _jam=null,_jamES=null,_jamOff=0,_jamFails=0,_jamMiss=null;
 const _jamOn=()=>!!(_jam&&_jam.id&&!_jam.ended);
 function userSeek(sec){if(_jamOn())return jamCtl('seek',{pos:sec});pSeek(sec);}
 async function _jamPost(path,body,method='POST'){
@@ -6687,13 +6762,15 @@ function jamApply(st){
   _jam=st;_jamOff=st.server_now-Date.now()/1000;
   queue=st.queue;qIdx=st.idx;_ctxName='Jam';_upNext=[];
   const e=st.queue[st.idx];
+  if(e&&e.missing){if(!audio.paused)audio.pause();if(_jamMiss!==e.entry){_jamMiss=e.entry;toast(`“${e.title}” isn't on this server. It'll skip for you`);}
+    renderJamBar();renderUQ();return;}
   if(e&&(!_cur||_cur.entry!==e.entry)){if(radioMode)leaveRadio();_fromUser=false;_startTrack(e);}
   if(!e&&!audio.paused)audio.pause();
   jamSync(true);renderJamBar();renderUQ();
 }
 function jamTarget(){const st=_jam;return st.pos+(st.playing?Math.max(0,Date.now()/1000+_jamOff-st.updated):0);}
 function jamSync(force){
-  if(!_jamOn()||!_cur||!_jam.queue[_jam.idx])return;
+  if(!_jamOn()||!_cur||!_jam.queue[_jam.idx]||_jam.queue[_jam.idx].missing)return;
   if(audio.readyState>=1){const t=jamTarget();if(Math.abs(pT()-t)>(force?0.35:0.75)&&t<pD())pSeek(t);}
   if(_jam.playing&&audio.paused)audio.play().catch(()=>{});
   if(!_jam.playing&&!audio.paused)audio.pause();
@@ -6730,7 +6807,7 @@ function renderJamQueue(body){
   const st=_jam;document.getElementById('uqTitle').textContent='Jam';
   const link=`${location.origin}/?jam=${st.id}`;
   const top=document.createElement('div');top.className='jam-top';
-  top.innerHTML=`<div class="jam-code"><div><small>Jam code</small><b>${esc(st.id)}</b></div><button class="rd-btn" id="jamCopy">Copy invite link</button></div>
+  top.innerHTML=`<div class="jam-code"><div><small>Jam code${st.id.includes('@')?' · on '+esc(st.id.split('@')[1].toLowerCase()):''}</small><b>${esc(st.id.split('@')[0])}</b></div><button class="rd-btn" id="jamCopy">Copy invite link</button></div>
     <div class="jam-mem"></div>
     ${st.is_host?`<label class="jam-opt"><span>Everyone can control playback<small>Otherwise only you can play, pause and skip. Everyone can always add songs.</small></span><button class="toggle${st.allow_control?' on':''}" id="jamCtl" role="switch" aria-checked="${st.allow_control}"></button></label>`:''}
     <button class="rd-btn" id="jamLeave">${st.is_host?'End Jam':'Leave Jam'}</button>`;
@@ -6760,7 +6837,7 @@ async function jamFriendsSection(L){
     el.insertAdjacentHTML('beforeend',`<div class="fr-info"><b>${esc(j.host.display_name)} is hosting a Jam</b><span>${j.members} listening${j.now?' · ▶ '+esc(j.now):''}</span></div>`);
     const b=document.createElement('button');b.className='rd-btn pri';b.textContent='Join';b.onclick=()=>jamJoin(j.id);el.appendChild(b);box.appendChild(el);});
   const f=document.createElement('div');f.className='jam-join';
-  f.innerHTML=`<input class="settings-input" placeholder="Jam code, e.g. K7Q2MX" maxlength="6" autocomplete="off" aria-label="Jam code"><button class="rd-btn">Join</button>
+  f.innerHTML=`<input class="settings-input" placeholder="Jam code, e.g. K7Q2MX (or K7Q2MX@server)" maxlength="80" autocomplete="off" aria-label="Jam code"><button class="rd-btn">Join</button>
     <button class="rd-btn pri">${_jamOn()?'Open your Jam':'Start a Jam'}</button>`;
   const [inp,jb,sb]=[f.querySelector('input'),...f.querySelectorAll('button')];
   jb.onclick=()=>jamJoin(inp.value);inp.onkeydown=e=>{if(e.key==='Enter')jamJoin(inp.value);};

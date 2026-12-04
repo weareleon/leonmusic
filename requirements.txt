@@ -4,3 +4,4 @@ mutagen
 pystray
 pillow
 psutil
+cryptography
