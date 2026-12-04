@@ -3767,6 +3767,331 @@ def api_friend_remove(username: str, req: Request):
     db.close()
     return {"relation": "none"}
 
+# ── Federation: linked servers + friends across servers ───────────────────────
+# Only metadata crosses between servers (profiles, now playing, friend requests). Never audio files.
+# Linking: A sends B a token (B uses it to sign requests to A). B's admin approves and sends its own token back.
+# Every server-to-server request carries X-Leon-From (sender URL), X-Leon-Time and an HMAC of time+path+body.
+import hmac as _hmac, hashlib as _hashlib
+from urllib.parse import urlparse as _urlparse
+
+def init_fed_db():
+    db = get_db()
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS fed_servers (
+            id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, name TEXT, status TEXT NOT NULL,
+            my_token TEXT, their_token TEXT, created REAL
+        );
+        CREATE TABLE IF NOT EXISTS fed_friends (
+            user_id INTEGER NOT NULL, server_id INTEGER NOT NULL, remote_user TEXT NOT NULL, status TEXT NOT NULL,
+            created REAL, PRIMARY KEY (user_id, server_id, remote_user)
+        );
+    """)
+    db.commit(); db.close()
+
+init_fed_db()
+
+def _fed_norm(url: str) -> str:
+    url = (url or "").strip().rstrip("/")
+    if url and "://" not in url:
+        url = "https://" + url
+    u = _urlparse(url)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        raise HTTPException(400, "That doesn't look like a server address")
+    return f"{u.scheme}://{u.netloc.lower()}"
+
+def _fed_sig(token: str, ts: str, path: str, body: bytes) -> str:
+    return _hmac.new(token.encode(), ts.encode() + b"\n" + path.encode() + b"\n" + body, _hashlib.sha256).hexdigest()
+
+def _fed_call(srv, path: str, body: Optional[dict] = None, timeout: float = 6, me: str = ""):
+    """Signed request to a linked server. srv is a fed_servers row (or dict with url/their_token)."""
+    data = json.dumps(body or {}).encode()
+    ts = str(int(_now()))
+    hdr = {"Content-Type": "application/json", "User-Agent": f"leon.music/{APP_VERSION}",
+           "X-Leon-From": me or _link_base(), "X-Leon-Time": ts}
+    if srv["their_token"]:
+        hdr["X-Leon-Sig"] = _fed_sig(srv["their_token"], ts, path, data)
+    rq = urllib.request.Request(srv["url"] + path, data=data, headers=hdr, method="POST")
+    try:
+        with urllib.request.urlopen(rq, timeout=timeout) as r:
+            return json.loads(r.read(2_000_000) or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read(4000)).get("detail")
+        except Exception:
+            msg = None
+        raise HTTPException(502, msg or f"The other server answered {e.code}")
+    except Exception:
+        raise HTTPException(502, "Couldn't reach that server")
+
+async def _fed_verify(req: Request, need_linked: bool = True):
+    """Check a signed request from a linked server; returns (row, body)."""
+    raw = await req.body()
+    sender = _fed_norm(req.headers.get("X-Leon-From", ""))
+    db = get_db()
+    row = db.execute("SELECT * FROM fed_servers WHERE url=?", (sender,)).fetchone()
+    db.close()
+    if not row or (need_linked and row["status"] != "linked"):
+        raise HTTPException(403, "This server isn't linked with us")
+    ts = req.headers.get("X-Leon-Time", "0")
+    if not ts.isdigit() or abs(_now() - int(ts)) > 300:
+        raise HTTPException(403, "Request too old")
+    good = _fed_sig(row["my_token"] or "", ts, req.url.path, raw)
+    if not _hmac.compare_digest(good, req.headers.get("X-Leon-Sig", "")):
+        raise HTTPException(403, "Bad signature")
+    return row, (json.loads(raw or b"{}") if raw else {})
+
+def _fed_srv_out(r) -> dict:
+    return {"id": r["id"], "url": r["url"], "host": _urlparse(r["url"]).netloc, "name": r["name"] or "", "status": r["status"]}
+
+# server-to-server endpoints (outside /api/, so the library login doesn't apply; signatures do)
+@api.post("/fed/link")
+async def fed_link_in(req: Request):
+    """Another server asks to link. Waits for our admin's approval."""
+    _rate_check(req)
+    body = await req.json()
+    url = _fed_norm(req.headers.get("X-Leon-From", ""))
+    tok = str(body.get("token") or "")
+    if len(tok) < 32:
+        raise HTTPException(400, "Missing token")
+    db = get_db()
+    row = db.execute("SELECT * FROM fed_servers WHERE url=?", (url,)).fetchone()
+    if row and row["status"] == "linked":
+        db.close(); return {"status": "linked"}
+    if row:
+        db.execute("UPDATE fed_servers SET their_token=?, name=?, status='pending_in' WHERE id=?", (tok, str(body.get("name") or "")[:60], row["id"]))
+    else:
+        db.execute("INSERT INTO fed_servers(url,name,status,their_token,created) VALUES(?,?,?,?,?)",
+                   (url, str(body.get("name") or "")[:60], "pending_in", tok, _now()))
+    db.commit(); db.close()
+    return {"status": "pending", "name": state.get("name")}
+
+@api.post("/fed/accept")
+async def fed_accept_in(req: Request):
+    """The server we asked approved us and sends its token (signed with the token we gave it)."""
+    raw = await req.body()
+    url = _fed_norm(req.headers.get("X-Leon-From", ""))
+    db = get_db()
+    row = db.execute("SELECT * FROM fed_servers WHERE url=? AND status='pending_out'", (url,)).fetchone()
+    if not row:
+        db.close(); raise HTTPException(404, "No link request to that server")
+    ts = req.headers.get("X-Leon-Time", "0")
+    if not _hmac.compare_digest(_fed_sig(row["my_token"], ts, "/fed/accept", raw), req.headers.get("X-Leon-Sig", "")):
+        db.close(); raise HTTPException(403, "Bad signature")
+    body = json.loads(raw or b"{}")
+    db.execute("UPDATE fed_servers SET status='linked', their_token=?, name=? WHERE id=?",
+               (str(body.get("token") or ""), str(body.get("name") or "")[:60], row["id"]))
+    db.commit(); db.close()
+    return {"ok": True}
+
+@api.post("/fed/unlink")
+async def fed_unlink_in(req: Request):
+    row, _ = await _fed_verify(req)
+    db = get_db()
+    db.execute("DELETE FROM fed_friends WHERE server_id=?", (row["id"],))
+    db.execute("DELETE FROM fed_servers WHERE id=?", (row["id"],))
+    db.commit(); db.close()
+    return {"ok": True}
+
+@api.post("/fed/friend")
+async def fed_friend_in(req: Request):
+    """A user on a linked server sends/accepts/removes a friendship with one of our users."""
+    row, b = await _fed_verify(req)
+    frm, to, act = str(b.get("from") or "")[:40], str(b.get("to") or ""), b.get("action")
+    db = get_db()
+    u = db.execute("SELECT id FROM users WHERE username=?", (to,)).fetchone()
+    if not u or not frm:
+        db.close(); raise HTTPException(404, "No one by that name on this server")
+    cur = db.execute("SELECT status FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=?", (u["id"], row["id"], frm)).fetchone()
+    if act == "remove":
+        db.execute("DELETE FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=?", (u["id"], row["id"], frm))
+        st = "none"
+    elif act == "request":
+        st = "ok" if cur and cur["status"] in ("out", "ok") else "in"
+        db.execute("INSERT OR REPLACE INTO fed_friends VALUES(?,?,?,?,?)", (u["id"], row["id"], frm, st, _now()))
+    elif act == "accept" and cur and cur["status"] == "out":
+        st = "ok"
+        db.execute("UPDATE fed_friends SET status='ok' WHERE user_id=? AND server_id=? AND remote_user=?", (u["id"], row["id"], frm))
+    else:
+        st = cur["status"] if cur else "none"
+    db.commit(); db.close()
+    if act in ("request", "accept") and st in ("in", "ok"):
+        host = _urlparse(row["url"]).netloc
+        try:
+            notify(u["id"], "friends", f"@{frm}@{host} " + ("accepted your friend request" if st == "ok" else "wants to be friends"),
+                   "Friend request from another server" if st == "in" else "New friend on another server",
+                   f"<b>@{_esc(frm)}@{_esc(host)}</b> " + ("is now your friend." if st == "ok" else "sent you a friend request."),
+                   f"@{frm}@{host}", ("See your friends", "/?view=friends"))
+        except Exception:
+            pass
+    return {"status": st}
+
+@api.post("/fed/user")
+async def fed_user_in(req: Request):
+    """Profile card + now playing for one of our users, as seen by a user on a linked server."""
+    row, b = await _fed_verify(req)
+    viewer, name = str(b.get("viewer") or ""), str(b.get("user") or "")
+    db = get_db()
+    r = db.execute("SELECT * FROM users WHERE username=?", (name,)).fetchone()
+    if not r:
+        db.close(); raise HTTPException(404, "No one by that name")
+    f = db.execute("SELECT status FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=?", (r["id"], row["id"], viewer)).fetchone()
+    rel = "friends" if f and f["status"] == "ok" else "none"
+    out = {**_user_card(r), "bio": r["bio"] or "", "now": None, "recent": []}
+    if r["avatar"] and len(r["avatar"]) > 60_000:
+        out["avatar"] = ""
+    if _can_see_activity(rel, r["activity_vis"] or "friends"):
+        np_ = _now_playing(db, r["id"])
+        keep = ("title", "artist", "album")
+        out["now"] = {k: np_.get(k) for k in keep} if np_ else None
+        seen = []
+        for t in db.execute("""SELECT t.title, t.artist FROM plays p JOIN tracks t ON t.id=p.track_id
+                               WHERE p.user_id=? ORDER BY p.played_at DESC LIMIT 60""", (r["id"],)):
+            k = (t["title"], t["artist"])
+            if k not in seen:
+                seen.append(k)
+            if len(seen) >= 10:
+                break
+        out["recent"] = [{"title": a, "artist": b_} for a, b_ in seen]
+    db.close()
+    return out
+
+# admin: link / approve / unlink
+@api.get("/api/admin/federation")
+def api_fed_list(req: Request):
+    _require_admin(req)
+    db = get_db()
+    rows = [_fed_srv_out(r) for r in db.execute("SELECT * FROM fed_servers ORDER BY created DESC")]
+    db.close()
+    return {"servers": rows, "me": _link_base(req)}
+
+@api.post("/api/admin/federation")
+async def api_fed_link(req: Request):
+    _require_admin(req)
+    url = _fed_norm((await req.json()).get("url", ""))
+    me = _link_base(req)
+    if url == _fed_norm(me):
+        raise HTTPException(400, "That's this server")
+    tok = secrets.token_hex(32)
+    db = get_db()
+    row = db.execute("SELECT * FROM fed_servers WHERE url=?", (url,)).fetchone()
+    if row and row["status"] == "linked":
+        db.close(); raise HTTPException(400, "Already linked")
+    if row and row["status"] == "pending_in":
+        db.close(); raise HTTPException(400, "They already asked to link. Approve their request below.")
+    db.close()
+    res = await run_in_threadpool(_fed_call, {"url": url, "their_token": ""}, "/fed/link",
+                                  {"token": tok, "name": state.get("name")}, 8, me)
+    db = get_db()
+    db.execute("INSERT OR REPLACE INTO fed_servers(id,url,name,status,my_token,their_token,created) VALUES((SELECT id FROM fed_servers WHERE url=?),?,?,?,?,?,?)",
+               (url, url, str(res.get("name") or "")[:60], "pending_out", tok, None, _now()))
+    db.commit(); db.close()
+    return api_fed_list(req)
+
+@api.post("/api/admin/federation/{sid}/approve")
+async def api_fed_approve(sid: int, req: Request):
+    _require_admin(req)
+    db = get_db()
+    row = db.execute("SELECT * FROM fed_servers WHERE id=? AND status='pending_in'", (sid,)).fetchone()
+    db.close()
+    if not row:
+        raise HTTPException(404, "No request to approve")
+    tok = secrets.token_hex(32)
+    await run_in_threadpool(_fed_call, row, "/fed/accept", {"token": tok, "name": state.get("name")}, 8, _link_base(req))
+    db = get_db()
+    db.execute("UPDATE fed_servers SET status='linked', my_token=? WHERE id=?", (tok, sid))
+    db.commit(); db.close()
+    return api_fed_list(req)
+
+@api.delete("/api/admin/federation/{sid}")
+async def api_fed_unlink(sid: int, req: Request):
+    _require_admin(req)
+    db = get_db()
+    row = db.execute("SELECT * FROM fed_servers WHERE id=?", (sid,)).fetchone()
+    if row and row["status"] == "linked":
+        try:
+            await run_in_threadpool(_fed_call, row, "/fed/unlink", {}, 5, _link_base(req))
+        except HTTPException:
+            pass                                   # unlink here anyway
+    db.execute("DELETE FROM fed_friends WHERE server_id=?", (sid,))
+    db.execute("DELETE FROM fed_servers WHERE id=?", (sid,))
+    db.commit(); db.close()
+    return api_fed_list(req)
+
+# users: friends on linked servers
+def _fed_handle(h: str):
+    h = (h or "").strip().lstrip("@")
+    if "@" not in h:
+        raise HTTPException(400, "Use the format user@server")
+    user, host = h.split("@", 1)
+    db = get_db()
+    row = next((r for r in db.execute("SELECT * FROM fed_servers WHERE status='linked'")
+                if _urlparse(r["url"]).netloc == host.lower().rstrip("/")), None)
+    db.close()
+    if not row:
+        raise HTTPException(404, f"{host} isn't linked with this server. Ask your admin to link it.")
+    return row, user
+
+@api.get("/api/me/fed-friends")
+async def api_fed_friends(req: Request):
+    me = _me_user(req)
+    db = get_db()
+    rows = [dict(r) for r in db.execute("""SELECT f.*, s.url, s.their_token FROM fed_friends f JOIN fed_servers s ON s.id=f.server_id
+                                           WHERE f.user_id=? AND s.status='linked'""", (me["id"],))]
+    servers = [_fed_srv_out(r) for r in db.execute("SELECT * FROM fed_servers WHERE status='linked'")]
+    db.close()
+    base = _link_base(req)
+    def card(r):
+        c = {"handle": f"{r['remote_user']}@{_urlparse(r['url']).netloc}", "username": r["remote_user"],
+             "display_name": r["remote_user"], "avatar": "", "status": r["status"], "now": None}
+        if r["status"] == "ok":
+            try:
+                info = _fed_call(r, "/fed/user", {"viewer": me["username"], "user": r["remote_user"]}, 4, base)
+                c.update({k: info.get(k) for k in ("display_name", "avatar", "now")})
+                c["display_name"] = c["display_name"] or r["remote_user"]
+            except HTTPException:
+                c["offline"] = True
+        return c
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        cards = await run_in_threadpool(lambda: list(ex.map(card, rows)))
+    return {"friends": [c for c in cards if c["status"] == "ok"], "incoming": [c for c in cards if c["status"] == "in"],
+            "outgoing": [c for c in cards if c["status"] == "out"], "servers": servers,
+            "my_handle": f"{me['username']}@{_urlparse(base).netloc}"}
+
+@api.post("/api/me/fed-friends")
+async def api_fed_friend_add(req: Request):
+    me = _me_user(req)
+    row, user = _fed_handle((await req.json()).get("handle", ""))
+    db = get_db()
+    cur = db.execute("SELECT status FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=?", (me["id"], row["id"], user)).fetchone()
+    db.close()
+    act = "accept" if cur and cur["status"] == "in" else "request"
+    res = await run_in_threadpool(_fed_call, row, "/fed/friend", {"from": me["username"], "to": user, "action": act}, 6, _link_base(req))
+    st = "ok" if act == "accept" or res.get("status") == "ok" else "out"
+    db = get_db()
+    db.execute("INSERT OR REPLACE INTO fed_friends VALUES(?,?,?,?,?)", (me["id"], row["id"], user, st, _now()))
+    db.commit(); db.close()
+    return {"status": st}
+
+@api.delete("/api/me/fed-friends/{handle}")
+async def api_fed_friend_remove(handle: str, req: Request):
+    me = _me_user(req)
+    row, user = _fed_handle(handle)
+    db = get_db()
+    db.execute("DELETE FROM fed_friends WHERE user_id=? AND server_id=? AND remote_user=?", (me["id"], row["id"], user))
+    db.commit(); db.close()
+    try:
+        await run_in_threadpool(_fed_call, row, "/fed/friend", {"from": me["username"], "to": user, "action": "remove"}, 5, _link_base(req))
+    except HTTPException:
+        pass
+    return {"status": "none"}
+
+@api.get("/api/me/fed-user/{handle}")
+async def api_fed_user(handle: str, req: Request):
+    me = _me_user(req)
+    row, user = _fed_handle(handle)
+    return await run_in_threadpool(_fed_call, row, "/fed/user", {"viewer": me["username"], "user": user}, 6, _link_base(req))
+
 def _friends_mix(db, uid: int, mk):
     """Songs your friends have been playing lately (only friends who share their listening with friends)."""
     names, counts, who = [], {}, {}
@@ -4596,6 +4921,17 @@ input[type=checkbox]{width:auto}
   </div>
 
   <div class="card">
+    <div class="card-title">Linked servers</div>
+    <div style="font-size:12.5px;color:var(--fg2);line-height:1.5">Link with friends' leon.music servers so people can add each other as friends across servers
+      (as <b>user@server</b>) and see what they're playing. Only names and now-playing info are shared, never music files. Both admins must agree.
+      Set the public address of this server in the Email card below first.</div>
+    <label>Server address</label><input type="url" id="fdUrl" placeholder="https://music.friend.com">
+    <div class="msg" id="fdMsg"></div>
+    <div class="row"><button class="btn btn-primary" onclick="fedLink()">Send link request</button></div>
+    <div id="fdList" style="margin-top:12px"></div>
+  </div>
+
+  <div class="card">
     <div class="card-title">Email</div>
     <div style="font-size:12.5px;color:var(--fg2);line-height:1.5">Lets leon.music send password resets, weekly digests, friend notifications and server alerts.
       Use your email provider's SMTP details: Gmail and Outlook need an <b>app password</b>; services like Brevo or Resend give you SMTP details too.</div>
@@ -4685,7 +5021,7 @@ async function showAdmin(){
   loadForcedUI(d);
   loadStations();
   loadYearScan();
-  loadEmailUI();loadSendNow();
+  loadEmailUI();loadSendNow();loadFed();
   loadLastfmUI();
   loadHubs();
   loadAppearanceUI();
@@ -4922,6 +5258,31 @@ async function saveLastfm(){
 }
 
 // ── Email ──
+async function loadFed(){
+  const r=await fetch('/api/admin/federation',{headers:{'X-Admin-Token':_token}});if(!r.ok)return;fedShow(await r.json());
+}
+function fedShow(d){
+  const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const L=document.getElementById('fdList');if(!L)return;
+  const lab={linked:'Linked',pending_out:'Waiting for them to approve',pending_in:'Wants to link with you'};
+  L.innerHTML=d.servers.length?'':'<div style="font-size:12.5px;color:var(--fg2)">No linked servers yet. This server is <b>'+esc(d.me)+'</b></div>';
+  d.servers.forEach(s=>{const el=document.createElement('div');
+    el.style.cssText='display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line,rgba(255,255,255,.08))';
+    el.innerHTML='<div style="flex:1;min-width:0"><b>'+esc(s.name||s.host)+'</b><div style="font-size:12px;color:var(--fg2)">'+esc(s.host)+' · '+lab[s.status]+'</div></div>'
+      +(s.status==='pending_in'?'<button class="btn btn-primary" data-a="ok">Approve</button>':'')
+      +'<button class="btn btn-secondary" data-a="del">'+(s.status==='pending_in'?'Decline':s.status==='linked'?'Unlink':'Cancel')+'</button>';
+    const act=async(path,method)=>{const r=await fetch(path,{method,headers:{'X-Admin-Token':_token}});const j=await r.json().catch(()=>({}));
+      if(!r.ok){document.getElementById('fdMsg').textContent=j.detail||'Failed';return;}document.getElementById('fdMsg').textContent='';fedShow(j);};
+    const ok=el.querySelector('[data-a="ok"]');if(ok)ok.onclick=()=>act('/api/admin/federation/'+s.id+'/approve','POST');
+    el.querySelector('[data-a="del"]').onclick=()=>act('/api/admin/federation/'+s.id,'DELETE');
+    L.appendChild(el);});
+}
+async function fedLink(){
+  const m=document.getElementById('fdMsg');m.textContent='Contacting server…';
+  const r=await fetch('/api/admin/federation',{method:'POST',headers:{'Content-Type':'application/json','X-Admin-Token':_token},body:JSON.stringify({url:document.getElementById('fdUrl').value})});
+  const j=await r.json().catch(()=>({}));if(!r.ok){m.textContent=j.detail||'Failed';return;}
+  m.textContent='Request sent. Their admin needs to approve it.';document.getElementById('fdUrl').value='';fedShow(j);
+}
 async function loadEmailUI(){
   let d;try{d=await (await fetch('/api/admin/email',{headers:{'X-Admin-Token':_token}})).json();}catch(e){return;}
   const v=(id,x)=>document.getElementById(id).value=x||'';
@@ -4947,7 +5308,7 @@ async function saveEmail(quiet){
   if(!r.ok){const e=await r.json().catch(()=>({}));m.className='msg err';m.textContent=e.detail||'Failed to save.';return false;}
   document.getElementById('emPw').value='';
   if(!quiet){m.className='msg ok';m.textContent='Saved ✓';setTimeout(()=>m.textContent='',3000);}
-  loadEmailUI();loadSendNow();return true;
+  loadEmailUI();loadSendNow();loadFed();return true;
 }
 async function testEmail(){
   const m=document.getElementById('emMsg');
@@ -6034,7 +6395,7 @@ import xml.etree.ElementTree as _ET
 import random as _random
 import subprocess as _subprocess
 
-APP_VERSION = "2.7.2"
+APP_VERSION = "2.8.0"
 SUBSONIC_VERSION = "1.16.1"
 _SUB_ARTICLES = "The El La Los Las Le Les Die Der Das"
 
